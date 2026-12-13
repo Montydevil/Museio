@@ -18,10 +18,11 @@ button.btn{padding:.55rem .9rem;border-radius:8px;border:1px solid var(--bd);bac
 footer.bar{position:fixed;left:0;right:0;bottom:0;background:#0f1016;border-top:1px solid var(--bd);padding:.7rem 1.2rem;display:flex;justify-content:flex-end;align-items:center;gap:1rem}
 .ix{display:grid;grid-template-columns:120px 1fr 1fr auto auto;gap:.5rem;align-items:center;margin:.5rem 0}
 .nn{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.5rem;align-items:center;margin:.6rem 0;padding-bottom:.6rem;border-bottom:1px solid var(--bd)}
+.mono{font-family:monospace;word-break:break-all;margin-top:.3rem}
 @media(max-width:700px){.ix{grid-template-columns:1fr}}
 textarea{font-family:monospace;height:90px}
 </style></head><body>
-<header><span class="logo">AIOMusic</span><span class="ver">v0.5</span></header>
+<header><span class="logo">AIOMusic</span><span class="ver">v0.6</span></header>
 <nav id="tabs"></nav>
 <main id="panel"></main>
 <footer class="bar"><span id="msg" class="mut"></span><button class="btn pri" onclick="save()">Save Configuration</button></footer>
@@ -33,6 +34,7 @@ const ENG={
   deezer:{name:'Deezer',desc:'Public catalog API, no key needed. Fast search, covers and charts. Also powers the Top albums and New releases catalogs.'}
 };
 let tab='providers',manifestUrl='',dragFrom=-1;
+const A={uuid:localStorage.getItem('aiomusic_uuid')||'',password:'',loggedIn:false};
 const S={torboxKey:'',indexers:[],nntp:[],preferFlac:true,useLibrary:true,searchEngines:['deezer','musicbrainz'],catalogs:[{id:'dz-charts',enabled:true},{id:'dz-new',enabled:true}]};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=id=>document.getElementById(id);
@@ -91,15 +93,29 @@ async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'c
 function show(id,r){const e=$(id);if(e){e.textContent=r.message;e.className=r.ok?'ok':'bad'}}
 async function testTorbox(){show('tbres',{ok:true,message:'Testing...'});try{show('tbres',await post('/api/test/torbox',{key:S.torboxKey}))}catch(e){show('tbres',{ok:false,message:e.message})}}
 async function testIx(i){const ix=S.indexers[i];show('ixres'+i,{ok:true,message:'Testing...'});try{show('ixres'+i,await post('/api/test/indexer',ix))}catch(e){show('ixres'+i,{ok:false,message:e.message})}}
-function rConfig(){
-  return `<h2>Configuration</h2><p class="mut">Saving encrypts your settings into a private manifest URL. Treat it like a password. To edit later, load it back below.</p>
-  <div class="card"><b>Manifest URL</b>
-  <textarea id="murl" readonly placeholder="Press Save Configuration">${esc(manifestUrl)}</textarea>
-  <div class="row" style="margin-top:.5rem"><button class="btn" onclick="copyUrl()">Copy</button><button class="btn pri" onclick="openPlayer()">Open in player</button></div></div>
-  <div class="card"><b>Load an existing configuration</b><div class="mut">Paste a manifest URL from this server.</div>
+function legacyCards(){
+  return `<div class="card"><b>Import an older manifest URL</b><div class="mut">Paste a long encrypted manifest URL generated before accounts existed, to load its settings.</div>
   <div class="row" style="margin-top:.5rem"><input type="text" id="loadurl" class="grow" placeholder="https://.../manifest.json"><button class="btn" onclick="loadUrl()">Load</button></div></div>
   <div class="card"><b>Import / export</b><div class="mut">Exported files contain your keys in plain text. Keep them private.</div>
   <div class="row" style="margin-top:.5rem"><button class="btn" onclick="exportCfg()">Export JSON</button><input type="file" accept="application/json" onchange="importCfg(this.files[0])"></div></div>`;
+}
+function rConfig(){
+  if(A.loggedIn)return `<h2>Configuration</h2><p class="mut">Your settings are stored on this server under your UUID. The manifest URL contains only the UUID, so keep it private. The password is needed to read or change the settings.</p>
+  <div class="card"><b>UUID</b><div class="mono">${esc(A.uuid)}</div></div>
+  <div class="card"><b>Manifest URL</b>
+  <textarea id="murl" readonly>${esc(manifestUrl)}</textarea>
+  <div class="row" style="margin-top:.5rem"><button class="btn" onclick="copyUrl()">Copy</button><button class="btn pri" onclick="openPlayer()">Open in player</button></div></div>
+  <div class="card"><b>Change password</b><div class="mut">Leave blank to keep the current password.</div><input type="password" id="newpw" placeholder="New password (min 8 characters)" autocomplete="new-password" style="margin-top:.5rem"></div>
+  <div class="card row"><button class="btn pri" onclick="save()">Save changes</button><button class="btn" onclick="logout()">Log out</button><span class="grow"></span><button class="btn dng" onclick="deleteAcct()">Delete configuration</button></div>`+legacyCards();
+  return `<h2>Configuration</h2><p class="mut">Create a configuration to get your own manifest URL. Settings are stored on this server, protected by your password.</p>
+  <div class="card"><b>Create a new configuration</b><div class="mut">Uses everything you have set on the other tabs.</div>
+  <input type="password" id="pw1" placeholder="Password (min 8 characters)" autocomplete="new-password" style="margin-top:.5rem">
+  <input type="password" id="pw2" placeholder="Repeat password" autocomplete="new-password" style="margin-top:.5rem">
+  <div class="row" style="margin-top:.6rem"><button class="btn pri" onclick="createAcct()">Create and get manifest URL</button></div></div>
+  <div class="card"><b>Log in to an existing configuration</b>
+  <input type="text" id="lid" placeholder="UUID" value="${esc(A.uuid)}" style="margin-top:.5rem">
+  <input type="password" id="lpw" placeholder="Password" autocomplete="current-password" style="margin-top:.5rem">
+  <div class="row" style="margin-top:.6rem"><button class="btn" onclick="loginAcct()">Log in</button></div></div>`+legacyCards();
 }
 function merge(c){
   if(!c)return;
@@ -112,16 +128,39 @@ function merge(c){
   if(Array.isArray(c.catalogs))S.catalogs=c.catalogs.filter(x=>CAT_NAMES[x.id]);
   for(const id in CAT_NAMES)if(!S.catalogs.find(x=>x.id===id))S.catalogs.push({id,enabled:true});
 }
+function applyAcct(j,pw){A.uuid=j.uuid;A.password=pw;A.loggedIn=true;manifestUrl=j.manifestUrl;localStorage.setItem('aiomusic_uuid',j.uuid)}
+async function createAcct(){
+  const p1=$('pw1').value,p2=$('pw2').value;
+  if(p1.length<8)return msg('Password must be at least 8 characters',true);
+  if(p1!==p2)return msg('Passwords do not match',true);
+  msg('Creating...');
+  try{const j=await post('/api/account/create',{password:p1,config:S});applyAcct(j,p1);msg('Created. Your UUID and manifest URL are below.');render()}
+  catch(e){msg('Error: '+e.message,true)}
+}
+async function loginAcct(){
+  const id=$('lid').value.trim(),pw=$('lpw').value;
+  msg('Logging in...');
+  try{const j=await post('/api/account/login',{uuid:id,password:pw});merge(j.config);applyAcct(j,pw);msg('Logged in. Settings loaded.');render()}
+  catch(e){msg('Error: '+e.message,true)}
+}
 async function save(){
+  if(!A.loggedIn){tab='config';render();msg('Create a configuration or log in first',true);return}
+  const np=$('newpw')?$('newpw').value:'';
   msg('Saving...');
-  try{const j=await post('/api/configure',S);manifestUrl=j.manifestUrl;msg('Saved. Copy your manifest URL below.');tab='config';render()}
+  try{const j=await post('/api/account/save',{uuid:A.uuid,password:A.password,config:S,newPassword:np||undefined});if(np)A.password=np;manifestUrl=j.manifestUrl;msg('Saved');if(tab==='config')render()}
+  catch(e){msg('Error: '+e.message,true)}
+}
+function logout(){A.loggedIn=false;A.password='';manifestUrl='';msg('Logged out');render()}
+async function deleteAcct(){
+  if(!confirm('Delete this configuration permanently? Your manifest URL will stop working.'))return;
+  try{await post('/api/account/delete',{uuid:A.uuid,password:A.password});A.loggedIn=false;A.password='';manifestUrl='';msg('Deleted');render()}
   catch(e){msg('Error: '+e.message,true)}
 }
 async function loadUrl(){
-  try{const j=await post('/api/load',{manifestUrl:$('loadurl').value.trim()});merge(j.config);manifestUrl=$('loadurl').value.trim();msg('Configuration loaded');tab='providers';render()}
+  try{const j=await post('/api/load',{manifestUrl:$('loadurl').value.trim()});merge(j.config);msg('Settings loaded. Create a configuration to keep them.');tab='providers';render()}
   catch(e){msg('Error: '+e.message,true)}
 }
-function copyUrl(){const t=$('murl');if(!t.value)return;t.select();try{document.execCommand('copy');msg('Copied')}catch{msg('Press Ctrl+C to copy',true)}}
+function copyUrl(){const t=$('murl');if(!t||!t.value)return;t.select();try{document.execCommand('copy');msg('Copied')}catch{msg('Press Ctrl+C to copy',true)}}
 function openPlayer(){if(!manifestUrl){msg('Save first',true);return}localStorage.setItem('aiomusic_manifest',manifestUrl);location.href='/player.html'}
 function exportCfg(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,2)],{type:'application/json'}));a.download='aiomusic-config.json';a.click()}
 function importCfg(f){if(!f)return;const r=new FileReader();r.onload=()=>{try{merge(JSON.parse(r.result));msg('Imported');tab='providers';render()}catch{msg('Invalid JSON file',true)}};r.readAsText(f)}

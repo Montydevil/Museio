@@ -9,6 +9,7 @@ import { searchAll, type UserConfig, type Candidate } from './indexers.js';
 import { addJob, getJob, cachedSet, streamUrl, searchLibrary, type Kind } from './torbox.js';
 import { fetcherFor, testNntp, type NntpCfg } from './nntp.js';
 import { loadJob, getCachedJob, openFile, contentType, type UJob } from './usenet.js';
+import { UUID_RE, createUser, getConfig, verify, updateUser, deleteUser } from './store.js';
 
 type Cfg = UserConfig & {
   useLibrary?: boolean;
@@ -31,8 +32,14 @@ const strip = (s: string) => s.replace(/\.json$/, '');
 const baseOf = (req: any) => config.baseUrl || `${req.protocol}://${req.headers.host}`;
 
 function userCfg(req: any): Cfg {
+  const p = String(req.params.cfg);
+  if (UUID_RE.test(p)) {
+    const c = getConfig<Cfg>(p);
+    if (!c) throw fail(404, 'Unknown configuration');
+    return c;
+  }
   try {
-    return unseal<Cfg>(req.params.cfg);
+    return unseal<Cfg>(p);
   } catch {
     throw fail(400, 'Invalid config in URL');
   }
@@ -136,7 +143,89 @@ const toMeta = (a: AlbumLite) => ({
   poster: a.cover,
 });
 
+const fails = new Map<string, { n: number; until: number }>();
+function checkLock(k: string) {
+  const f = fails.get(k);
+  if (f && f.until > Date.now()) throw fail(429, 'Too many failed attempts. Try again in a few minutes.');
+}
+function recordFail(k: string) {
+  const f = fails.get(k) ?? { n: 0, until: 0 };
+  f.n++;
+  if (f.n >= 6) {
+    f.until = Date.now() + 15 * 60_000;
+    f.n = 0;
+  }
+  fails.set(k, f);
+}
+const created = new Map<string, { n: number; t: number }>();
+function checkCreateRate(ip: string) {
+  const now = Date.now();
+  const h = created.get(ip);
+  if (!h || now - h.t > 3_600_000) {
+    created.set(ip, { n: 1, t: now });
+    return;
+  }
+  if (++h.n > 10) throw fail(429, 'Too many configurations created from this address. Try again later.');
+}
+function auth(req: any): string {
+  const b = req.body as any;
+  const id = String(b?.uuid ?? '').trim().toLowerCase();
+  const password = String(b?.password ?? '');
+  const key = `${req.ip}:${id}`;
+  checkLock(key);
+  if (!UUID_RE.test(id) || !verify(id, password)) {
+    recordFail(key);
+    throw fail(401, 'Wrong UUID or password');
+  }
+  fails.delete(key);
+  return id;
+}
+const manifestOf = (req: any, id: string) => `${baseOf(req)}/${id}/manifest.json`;
+
 app.get('/health', async () => ({ ok: true }));
+
+app.post('/api/account/create', async (req) => {
+  const b = req.body as any;
+  const password = String(b?.password ?? '');
+  if (password.length < 8) throw fail(400, 'Password must be at least 8 characters');
+  checkCreateRate(req.ip);
+  const cfg = normalize(b?.config);
+  try {
+    const id = createUser(password, cfg);
+    return { uuid: id, manifestUrl: manifestOf(req, id), config: cfg };
+  } catch (e: any) {
+    throw fail(500, `Could not store configuration: ${e.message}`);
+  }
+});
+
+app.post('/api/account/login', async (req) => {
+  const id = auth(req);
+  return { uuid: id, manifestUrl: manifestOf(req, id), config: getConfig<Cfg>(id) };
+});
+
+app.post('/api/account/save', async (req) => {
+  const id = auth(req);
+  const b = req.body as any;
+  const np = b?.newPassword ? String(b.newPassword) : undefined;
+  if (np !== undefined && np.length < 8) throw fail(400, 'New password must be at least 8 characters');
+  const cfg = normalize(b?.config);
+  try {
+    updateUser(id, cfg, np);
+  } catch (e: any) {
+    throw fail(500, `Could not store configuration: ${e.message}`);
+  }
+  return { ok: true, uuid: id, manifestUrl: manifestOf(req, id), config: cfg };
+});
+
+app.post('/api/account/delete', async (req) => {
+  const id = auth(req);
+  try {
+    deleteUser(id);
+  } catch (e: any) {
+    throw fail(500, `Could not delete: ${e.message}`);
+  }
+  return { ok: true };
+});
 
 app.post('/api/configure', async (req) => {
   const cfg = normalize(req.body);
@@ -146,7 +235,7 @@ app.post('/api/configure', async (req) => {
 app.post('/api/load', async (req) => {
   const u = String((req.body as any)?.manifestUrl ?? '');
   const m = u.match(/\/([^/]+)\/manifest\.json/);
-  if (!m) throw fail(400, 'Not a manifest URL');
+  if (!m || UUID_RE.test(m[1])) throw fail(400, 'Not an older encrypted manifest URL. Use Log in with your UUID and password instead.');
   try {
     return { config: unseal<Cfg>(m[1]) };
   } catch {
@@ -205,7 +294,7 @@ app.get('/:cfg/manifest.json', async (req) => {
   const names = Object.fromEntries(CATALOGS.map((c) => [c.id, c.name]));
   return {
     id: 'community.aiomusic',
-    version: '0.5.0',
+    version: '0.6.0',
     name: 'AIOMusic',
     description: 'Music catalogs, metadata and usenet/debrid streams',
     resources: ['catalog', 'meta', 'stream'],
