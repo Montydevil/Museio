@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AIOMusic Player</title>
+<style>
+:root{--bg:#0e0f13;--card:#1a1c23;--fg:#eceef3;--mut:#8a8fa0;--acc:#4f8cff;--ok:#3ecf8e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;padding-bottom:110px}
+header{padding:1rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;position:sticky;top:0;background:var(--bg);z-index:5;border-bottom:1px solid #23262f}
+header h1{font-size:1.1rem;margin:0 .5rem 0 0}
+input{flex:1;min-width:200px;padding:.6rem .8rem;border-radius:8px;border:1px solid #2c303b;background:var(--card);color:var(--fg)}
+button{padding:.55rem .9rem;border-radius:8px;border:0;background:var(--acc);color:#fff;cursor:pointer}button.sec{background:#2c303b}
+main{padding:1rem;max-width:1000px;margin:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1rem}
+.card{background:var(--card);border-radius:10px;padding:.6rem;cursor:pointer}.card img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:#2c303b}
+.card .t{margin-top:.4rem;font-size:.9rem}.mut{color:var(--mut);font-size:.8rem}
+.album{display:flex;gap:1rem;flex-wrap:wrap}.album img{width:220px;height:220px;border-radius:10px;object-fit:cover;background:#2c303b}
+.row{display:flex;gap:.6rem;align-items:center;padding:.5rem .6rem;background:var(--card);border-radius:8px;margin:.35rem 0}
+.row .g{flex:1;min-width:0;overflow-wrap:anywhere}.badge{background:var(--ok);color:#06210f;border-radius:5px;padding:.05rem .4rem;font-size:.7rem}
+.trk{cursor:pointer}.trk.on{outline:2px solid var(--acc)}
+#player{position:fixed;left:0;right:0;bottom:0;background:#14161c;border-top:1px solid #23262f;padding:.6rem 1rem}
+#player audio{width:100%}#now{font-size:.85rem;margin-bottom:.3rem}
+#status{padding:0 1rem;font-size:.85rem;color:var(--mut)}pre{white-space:pre-wrap;word-break:break-all;background:var(--card);padding:.6rem;border-radius:8px;max-height:300px;overflow:auto;font-size:.75rem}
+</style></head><body>
+<header><h1>AIOMusic</h1>
+<input id="url" placeholder="Paste manifest URL (…/manifest.json)">
+<button id="load">Load</button></header>
+<div id="status"></div>
+<main>
+<div id="searchbar" hidden style="display:none;gap:.5rem;margin-bottom:1rem"><input id="q" placeholder="Search albums"><button id="go">Search</button></div>
+<div id="view"></div>
+<details style="margin-top:2rem"><summary class="mut">Debug: addon requests and responses</summary><pre id="log"></pre></details>
+</main>
+<div id="player"><div id="now" class="mut">Nothing playing</div>
+<div style="display:flex;gap:.5rem;align-items:center"><button class="sec" id="prev">Prev</button><audio id="audio" controls></audio><button class="sec" id="next">Next</button></div></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mb=n=>n?(n/1048576).toFixed(0)+' MB':'';
+let base='',album=null,queue=[],cur=-1,pollTimer=null;
+function log(label,obj){const el=$('#log');el.textContent=label+'\n'+JSON.stringify(obj,null,2).slice(0,4000)+'\n\n'+el.textContent;el.textContent=el.textContent.slice(0,20000)}
+async function j(url){
+  const r=await fetch(url);const t=await r.text();let d;try{d=JSON.parse(t)}catch{d=t}
+  log('GET '+(base?url.replace(base,'…'):url)+' -> '+r.status,d);
+  if(!r.ok)throw new Error((d&&d.message)||('HTTP '+r.status));
+  return d;
+}
+function status(t){$('#status').textContent=t}
+async function loadManifest(){
+  const u=$('#url').value.trim();if(!u)return;
+  base=u.replace(/\/manifest\.json.*$/,'').replace(/\/$/,'');
+  try{
+    const m=await j(base+'/manifest.json');
+    localStorage.setItem('aiomusic_manifest',u);
+    status(m.name+' v'+m.version+' | resources: '+m.resources.join(', ')+' | types: '+m.types.join(', '));
+    $('#searchbar').style.display='flex';$('#q').focus();
+  }catch(e){status('Manifest error: '+e.message)}
+}
+async function search(){
+  const q=$('#q').value.trim();if(!q)return;
+  $('#view').innerHTML='<p class="mut">Searching…</p>';
+  try{
+    const d=await j(base+'/catalog/album/search?search='+encodeURIComponent(q));
+    $('#view').innerHTML='<div class="grid">'+d.metas.map(m=>`<div class="card" data-id="${esc(m.id)}"><img loading="lazy" src="${esc(m.poster)}" onerror="this.style.visibility='hidden'"><div class="t">${esc(m.name)}</div><div class="mut">${esc(m.artist)} ${esc(m.year)}</div></div>`).join('')+'</div>';
+    document.querySelectorAll('.card').forEach(c=>c.onclick=()=>openAlbum(c.dataset.id));
+  }catch(e){$('#view').innerHTML='<p>Error: '+esc(e.message)+'</p>'}
+}
+async function openAlbum(id){
+  $('#view').innerHTML='<p class="mut">Loading album…</p>';
+  try{
+    album=(await j(base+'/meta/album/'+encodeURIComponent(id))).meta;album.id=id;
+    $('#view').innerHTML=`<button class="sec" id="back">Back to results</button>
+    <div class="album" style="margin-top:1rem"><img src="${esc(album.poster)}" onerror="this.style.visibility='hidden'">
+    <div><h2 style="margin:.2rem 0">${esc(album.name)}</h2><div class="mut">${esc(album.artist)} ${esc(album.year)}</div>
+    <ol>${album.tracks.map(t=>`<li>${esc(t.title)}</li>`).join('')}</ol>
+    <button id="find">Find sources</button></div></div>
+    <div id="sources"></div><div id="files"></div>`;
+    $('#back').onclick=search;$('#find').onclick=findSources;
+  }catch(e){$('#view').innerHTML='<p>Error: '+esc(e.message)+'</p>'}
+}
+async function findSources(){
+  const box=$('#sources');box.innerHTML='<p class="mut">Searching indexers…</p>';
+  try{
+    const d=await j(base+'/stream/album/'+encodeURIComponent(album.id));
+    if(!d.streams.length){box.innerHTML='<p>No sources found. Check your indexers in the config.</p>';return}
+    box.innerHTML='<h3>Sources</h3>'+d.streams.map((s,i)=>`<div class="row"><div class="g">${s.cached?'<span class="badge">cached</span> ':''}<b>${esc(s.kind)}</b> ${esc(s.description)}<div class="mut">${mb(s.size)} ${s.seeders?('| '+s.seeders+' seeds'):''} | ${esc(s.indexer)}</div></div><button data-i="${i}">Use</button></div>`).join('');
+    box.querySelectorAll('button').forEach(b=>b.onclick=()=>resolve(d.streams[b.dataset.i]));
+  }catch(e){box.innerHTML='<p>Error: '+esc(e.message)+'</p>'}
+}
+async function resolve(s){
+  clearTimeout(pollTimer);
+  const box=$('#files');box.innerHTML='<p class="mut">Sending to Torbox…</p>';
+  try{poll(await j(s.resolveUrl))}catch(e){box.innerHTML='<p>Error: '+esc(e.message)+'</p>'}
+}
+async function poll(job){
+  renderFiles(job);
+  if(!job.finished){pollTimer=setTimeout(async()=>{try{poll(await j(job.jobUrl))}catch(e){$('#files').insertAdjacentHTML('beforeend','<p>Error: '+esc(e.message)+'</p>')}},3000)}
+}
+function renderFiles(job){
+  const box=$('#files');
+  const tracks=[...job.tracks].sort((a,b)=>(a.trackNumber||999)-(b.trackNumber||999)||a.name.localeCompare(b.name,undefined,{numeric:true}));
+  const keep=queue.length&&queue[0]&&tracks[0]&&queue[0].url===tracks[0].url;
+  if(!keep)queue=tracks;else queue=tracks;
+  box.innerHTML=`<h3>Tracks</h3><p class="mut">${esc(job.status)} ${Math.round((job.progress||0)*100)}%${job.finished?' (ready)':''}</p>`+
+  (tracks.length?tracks.map((t,i)=>{
+    const m=album&&album.tracks.find(x=>x.number===t.trackNumber);
+    return `<div class="row trk${i===cur?' on':''}" data-i="${i}"><div class="g">${t.trackNumber||''} ${esc(m?m.title:t.name)}<div class="mut">${esc(t.name)} ${mb(t.size)}</div></div></div>`}).join(''):'<p class="mut">Waiting for files…</p>');
+  box.querySelectorAll('.trk').forEach(r=>r.onclick=()=>play(Number(r.dataset.i)));
+}
+function play(i){
+  if(i<0||i>=queue.length)return;cur=i;
+  const a=$('#audio');a.src=queue[i].url;a.play().catch(e=>log('play error',String(e)));
+  $('#now').textContent=queue[i].name;
+  document.querySelectorAll('.trk').forEach((r,k)=>r.classList.toggle('on',k===i));
+}
+$('#audio').onended=()=>play(cur+1);
+$('#next').onclick=()=>play(cur+1);$('#prev').onclick=()=>play(cur-1);
+$('#load').onclick=loadManifest;$('#go').onclick=search;
+$('#q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
+$('#url').addEventListener('keydown',e=>{if(e.key==='Enter')loadManifest()});
+const saved=localStorage.getItem('aiomusic_manifest');if(saved){$('#url').value=saved;loadManifest()}
+</script></body></html>
