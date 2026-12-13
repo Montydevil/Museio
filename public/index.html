@@ -1,48 +1,27 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>aiomusic</title>
+<title>AIOMusic - Configure</title>
 <style>
-body{font-family:system-ui;background:#111;color:#eee;margin:0;padding:1rem;max-width:900px;margin:auto}
-input,button{padding:.6rem;border-radius:6px;border:1px solid #444;background:#222;color:#eee}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1rem;margin-top:1rem}
-.card{cursor:pointer}.card img{width:100%;border-radius:6px;background:#333;aspect-ratio:1}
-li{margin:.3rem 0}small{color:#999}audio{width:100%;position:sticky;bottom:0;margin-top:1rem}
+body{font-family:system-ui;background:#111;color:#eee;max-width:700px;margin:auto;padding:1rem}
+label{display:block;margin-top:1rem}input[type=password],input[type=text],textarea{width:100%;padding:.6rem;border-radius:6px;border:1px solid #444;background:#222;color:#eee;box-sizing:border-box}
+textarea{height:8rem;font-family:monospace}button{margin-top:1rem;padding:.7rem 1.2rem;border-radius:6px;border:0;background:#4f8cff;color:#fff}
+small{color:#999}pre{white-space:pre-wrap;word-break:break-all;background:#222;padding:.8rem;border-radius:6px}
 </style></head><body>
-<h2>aiomusic</h2>
-<input id="q" placeholder="Search albums" size="30"><button onclick="search()">Search</button>
-<div id="out" class="grid"></div>
-<div id="detail"></div>
-<audio id="player" controls></audio>
+<h2>AIOMusic</h2>
+<p>Generate a private manifest URL for your music app. Your keys are encrypted inside the URL; nothing is stored on the server. Treat the URL like a password.</p>
+<label>Torbox API key<input id="tb" type="password" autocomplete="off"></label>
+<label>Indexers <small>one per line: <code>type,url,apikey</code> where type is <code>newznab</code> (usenet) or <code>torznab</code> (torrents, Jackett/Prowlarr)</small>
+<textarea id="ix" placeholder="newznab,https://api.nzbgeek.info,YOURKEY"></textarea></label>
+<label><input id="flac" type="checkbox" checked> Prefer FLAC</label>
+<button onclick="gen()">Generate manifest URL</button>
+<pre id="out"></pre>
 <script>
-const tok=new URLSearchParams(location.search).get('token')||'';
-const H=tok?{'x-app-token':tok}:{};
-const api=(p,o={})=>fetch('/api'+p,{...o,headers:{...H,'content-type':'application/json'}}).then(r=>r.json());
-const $=id=>document.getElementById(id);
-async function search(){
-  const r=await api('/search?q='+encodeURIComponent($('q').value));
-  $('out').innerHTML=r.map(a=>`<div class="card" onclick="open_('${a.mbid}')"><img src="${a.cover}" onerror="this.style.visibility='hidden'"><div>${a.title}</div><small>${a.artist} ${a.year}</small></div>`).join('');
+async function gen(){
+  const indexers=document.getElementById('ix').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{
+    const [type,url,apiKey]=l.split(',').map(s=>s.trim());return {type,url,apiKey};
+  });
+  const r=await fetch('/api/configure',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({torboxKey:document.getElementById('tb').value,indexers,preferFlac:document.getElementById('flac').checked})});
+  const j=await r.json();
+  document.getElementById('out').textContent=j.manifestUrl||('Error: '+(j.message||JSON.stringify(j)));
 }
-let album;
-async function open_(mbid){
-  album=await api('/album/'+mbid);
-  $('out').innerHTML='';
-  $('detail').innerHTML=`<h3>${album.artist} - ${album.title}</h3><ol>${album.tracks.map(t=>`<li>${t.title}</li>`).join('')}</ol><button onclick="sources()">Find sources</button><div id="src"></div>`;
-}
-async function sources(){
-  const r=await api(`/sources?artist=${encodeURIComponent(album.artist)}&album=${encodeURIComponent(album.title)}`);
-  window._src=r;
-  $('src').innerHTML='<ul>'+r.map((c,i)=>`<li><button onclick="go(${i})">Use</button> [${c.protocol}] ${c.title} <small>${(c.size/1e6).toFixed(0)} MB, ${c.seeders} seeds</small></li>`).join('')+'</ul>';
-}
-async function go(i){
-  const c=window._src[i];
-  const job=await api('/resolve',{method:'POST',body:JSON.stringify({protocol:c.protocol,magnet:c.magnet,nzbUrl:c.nzbUrl})});
-  if(job.error){alert(job.error);return}
-  poll(job);
-}
-async function poll(job){
-  const s=await api(`/job/${job.kind}/${job.id}`);
-  $('src').innerHTML=`<p>${s.status} ${Math.round((s.progress||0)*100)}%</p>`+(s.files.length?'<ol>'+s.files.map(f=>`<li><a href="#" onclick="play('${job.kind}','${job.id}',${f.id});return false">${f.name}</a></li>`).join('')+'</ol>':'');
-  if(!s.finished&&!s.files.length)setTimeout(()=>poll(job),4000);
-}
-function play(k,id,f){const p=$('player');p.src=`/api/stream/${k}/${id}/${f}`+(tok?'?token='+tok:'');p.play()}
 </script></body></html>

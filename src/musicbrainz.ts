@@ -2,29 +2,39 @@ import { config } from './config.js';
 
 const BASE = 'https://musicbrainz.org/ws/2';
 let last = 0;
+let chain: Promise<unknown> = Promise.resolve();
+const cache = new Map<string, { t: number; v: any }>();
 
-async function mb(path: string): Promise<any> {
-  // MusicBrainz allows ~1 request/second
-  const wait = Math.max(0, last + 1100 - Date.now());
-  if (wait) await new Promise((r) => setTimeout(r, wait));
-  last = Date.now();
-  const res = await fetch(`${BASE}${path}${path.includes('?') ? '&' : '?'}fmt=json`, {
-    headers: { 'User-Agent': `aiomusic/0.1 ( ${config.mbContact} )` },
+function mb(path: string): Promise<any> {
+  const hit = cache.get(path);
+  if (hit && Date.now() - hit.t < 10 * 60 * 1000) return Promise.resolve(hit.v);
+  const run = chain.then(async () => {
+    const wait = Math.max(0, last + 1100 - Date.now());
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    last = Date.now();
+    const res = await fetch(`${BASE}${path}${path.includes('?') ? '&' : '?'}fmt=json`, {
+      headers: { 'User-Agent': `aiomusic/0.2 ( ${config.mbContact} )` },
+    });
+    if (!res.ok) throw new Error(`MusicBrainz ${res.status}`);
+    const v = await res.json();
+    cache.set(path, { t: Date.now(), v });
+    return v;
   });
-  if (!res.ok) throw new Error(`MusicBrainz ${res.status}`);
-  return res.json();
+  chain = run.catch(() => undefined);
+  return run;
 }
 
 const cover = (mbid: string) => `https://coverartarchive.org/release-group/${mbid}/front-500`;
+const credit = (x: any) => x?.map((a: any) => a.name + (a.joinphrase ?? '')).join('') ?? '';
 
 export async function searchAlbums(q: string) {
-  const data = await mb(`/release-group?query=${encodeURIComponent(q)}&limit=20`);
+  const data = await mb(`/release-group?query=${encodeURIComponent(q)}&limit=25`);
   return (data['release-groups'] ?? []).map((g: any) => ({
-    mbid: g.id,
-    title: g.title,
-    artist: g['artist-credit']?.map((a: any) => a.name).join('') ?? '',
-    type: g['primary-type'] ?? '',
-    year: (g['first-release-date'] ?? '').slice(0, 4),
+    mbid: g.id as string,
+    title: g.title as string,
+    artist: credit(g['artist-credit']),
+    type: (g['primary-type'] ?? '') as string,
+    year: (g['first-release-date'] ?? '').slice(0, 4) as string,
     cover: cover(g.id),
   }));
 }
@@ -33,7 +43,7 @@ export async function getAlbum(mbid: string) {
   const rg = await mb(`/release-group/${mbid}?inc=artist-credits+releases`);
   const releases: any[] = rg.releases ?? [];
   const pick = releases.find((r) => r.status === 'Official') ?? releases[0];
-  let tracks: any[] = [];
+  let tracks: { disc: number; number: number; title: string; lengthMs: number | null }[] = [];
   if (pick) {
     const rel = await mb(`/release/${pick.id}?inc=recordings`);
     tracks = (rel.media ?? []).flatMap((m: any) =>
@@ -47,9 +57,9 @@ export async function getAlbum(mbid: string) {
   }
   return {
     mbid,
-    title: rg.title,
-    artist: rg['artist-credit']?.map((a: any) => a.name).join('') ?? '',
-    year: (rg['first-release-date'] ?? '').slice(0, 4),
+    title: rg.title as string,
+    artist: credit(rg['artist-credit']),
+    year: (rg['first-release-date'] ?? '').slice(0, 4) as string,
     cover: cover(mbid),
     tracks,
   };
