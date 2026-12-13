@@ -15,7 +15,7 @@ main{padding:1rem;max-width:1000px;margin:auto}
 .album{display:flex;gap:1rem;flex-wrap:wrap}.album img{width:220px;height:220px;border-radius:10px;object-fit:cover;background:#2c303b}
 .row{display:flex;gap:.6rem;align-items:center;padding:.5rem .6rem;background:var(--card);border-radius:8px;margin:.35rem 0}
 .row .g{flex:1;min-width:0;overflow-wrap:anywhere}.badge{background:var(--ok);color:#06210f;border-radius:5px;padding:.05rem .4rem;font-size:.7rem}
-.trk{cursor:pointer}.trk.on{outline:2px solid var(--acc)}
+.trk{cursor:pointer}.trk:hover{background:#22252e}.trk.on{outline:2px solid var(--acc)}
 #player{position:fixed;left:0;right:0;bottom:0;background:#14161c;border-top:1px solid #23262f;padding:.6rem 1rem}
 #player audio{width:100%}#now{font-size:.85rem;margin-bottom:.3rem}
 #status{padding:0 1rem;font-size:.85rem;color:var(--mut)}pre{white-space:pre-wrap;word-break:break-all;background:var(--card);padding:.6rem;border-radius:8px;max-height:300px;overflow:auto;font-size:.75rem}
@@ -35,7 +35,21 @@ main{padding:1rem;max-width:1000px;margin:auto}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const mb=n=>n?(n/1048576).toFixed(0)+' MB':'';
-let base='',album=null,queue=[],cur=-1,pollTimer=null;
+const fmt=ms=>{const s=Math.round(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const nrm=s=>String(s||'').toLowerCase().replace(/['’`]/g,'').replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim();
+const escRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+let base='',album=null,streams=[],files=[],map=[],activeSrc=-1,curTrack=-1,pollTimer=null,lastErr='',tried=new Set();
+const mainArtist=()=>nrm(String(album.artist||'').split(/,|&| feat\.?| ft\.?| x /i)[0]);
+function fileCore(name){
+  let s=' '+nrm(name.replace(/\.(flac|mp3|m4a|aac|ogg|opus|wav)$/i,''))+' ';
+  const a=mainArtist();if(a)s=s.split(' '+a+' ').join(' ');
+  return s.trim();
+}
+function matches(fname,title){
+  const nt=nrm(title);
+  return !!nt&&new RegExp('^(?:\\d{1,3} ){0,2}'+escRe(nt)+'$').test(fileCore(fname));
+}
+function artistOk(s){const a=mainArtist();return !a||(' '+nrm(s.description)+' ').includes(' '+a+' ')}
 function log(label,obj){const el=$('#log');el.textContent=label+'\n'+JSON.stringify(obj,null,2).slice(0,4000)+'\n\n'+el.textContent;el.textContent=el.textContent.slice(0,20000)}
 async function j(url){
   const r=await fetch(url);const t=await r.text();let d;try{d=JSON.parse(t)}catch{d=t}
@@ -44,6 +58,7 @@ async function j(url){
   return d;
 }
 function status(t){$('#status').textContent=t}
+function note(t){const n=$('#note');if(n)n.textContent=t}
 async function loadManifest(){
   const u=$('#url').value.trim();if(!u)return;
   base=u.replace(/\/manifest\.json.*$/,'').replace(/\/$/,'');
@@ -64,55 +79,110 @@ async function search(){
   }catch(e){$('#view').innerHTML='<p>Error: '+esc(e.message)+'</p>'}
 }
 async function openAlbum(id){
+  clearTimeout(pollTimer);streams=[];files=[];map=[];activeSrc=-1;curTrack=-1;lastErr='';tried=new Set();
   $('#view').innerHTML='<p class="mut">Loading album…</p>';
   try{
     album=(await j(base+'/meta/album/'+encodeURIComponent(id))).meta;album.id=id;
     $('#view').innerHTML=`<button class="sec" id="back">Back to results</button>
     <div class="album" style="margin-top:1rem"><img src="${esc(album.poster)}" onerror="this.style.visibility='hidden'">
-    <div><h2 style="margin:.2rem 0">${esc(album.name)}</h2><div class="mut">${esc(album.artist)} ${esc(album.year)}</div>
-    <ol>${album.tracks.map(t=>`<li>${esc(t.title)}</li>`).join('')}</ol>
-    <button id="find">Find sources</button></div></div>
-    <div id="sources"></div><div id="files"></div>`;
-    $('#back').onclick=search;$('#find').onclick=findSources;
+    <div style="flex:1;min-width:260px"><h2 style="margin:.2rem 0">${esc(album.name)}</h2><div class="mut">${esc(album.artist)} ${esc(album.year)}</div>
+    <div style="margin:.8rem 0"><button id="playall">Play album</button></div><div id="note" class="mut"></div></div></div>
+    <div id="tracks" style="margin-top:1rem"></div>
+    <details style="margin-top:1rem"><summary class="mut">Sources</summary><div id="sources"></div></details>`;
+    $('#back').onclick=search;
+    $('#playall').onclick=()=>playTrack(0);
+    renderTracks();renderSources();
   }catch(e){$('#view').innerHTML='<p>Error: '+esc(e.message)+'</p>'}
 }
-async function findSources(){
-  const box=$('#sources');box.innerHTML='<p class="mut">Searching indexers…</p>';
+function buildMap(){
+  const used=new Set();
+  map=album.tracks.map(t=>{
+    const i=files.findIndex((f,k)=>!used.has(k)&&matches(f.name,t.title));
+    if(i>=0)used.add(i);
+    return i;
+  });
+}
+function renderTracks(){
+  const box=$('#tracks');if(!box||!album)return;
+  const used=new Set(map.filter(x=>x>=0));
+  const main=album.tracks.map((t,n)=>{
+    const f=map[n];const ok=f!==undefined&&f>=0;
+    const sub=ok?' · '+esc(files[f].name):(files.length?' · no exact match in this release':'');
+    return `<div class="row trk${n===curTrack?' on':''}" data-n="${n}"><div class="g">${t.disc>1?t.disc+'-':''}${t.number}. ${esc(t.title)}<div class="mut">${t.lengthMs?fmt(t.lengthMs):''}${sub}</div></div>${ok?'<span class="badge">ready</span>':''}<button>Play</button></div>`;
+  }).join('');
+  const extra=files.map((f,k)=>used.has(k)?'':`<div class="row trk" data-f="${k}"><div class="g">${esc(f.name)}<div class="mut">Unmatched file in this release ${mb(f.size)}</div></div><button>Play</button></div>`).join('');
+  box.innerHTML=main+extra;
+  box.querySelectorAll('.trk').forEach(r=>r.onclick=()=>{
+    if(r.dataset.f!==undefined)startFile(Number(r.dataset.f),-1);else playTrack(Number(r.dataset.n));
+  });
+}
+function renderSources(){
+  const box=$('#sources');if(!box)return;
+  if(!streams.length){box.innerHTML='<button class="sec" id="find">Find sources</button>';$('#find').onclick=()=>loadStreams();return}
+  box.innerHTML=streams.map((s,i)=>`<div class="row${i===activeSrc?' trk on':''}"><div class="g">${s.cached?'<span class="badge">cached</span> ':''}<b>${esc(s.kind)}</b> ${esc(s.description)}<div class="mut">${mb(s.size)} ${s.seeders?('| '+s.seeders+' seeds'):''} | ${esc(s.indexer)}</div></div><button data-i="${i}">${i===activeSrc?'In use':'Use'}</button></div>`).join('');
+  box.querySelectorAll('button').forEach(b=>b.onclick=()=>manualUse(Number(b.dataset.i)));
+}
+async function loadStreams(){
+  note('Searching indexers…');
+  const d=await j(base+'/stream/album/'+encodeURIComponent(album.id));
+  streams=d.streams;renderSources();
+  note(streams.length?'':'No sources found. Check your indexers in the config.');
+  return streams.length;
+}
+async function manualUse(i){try{tried.add(i);await useSource(i)}catch(e){note('Error: '+e.message)}}
+async function useSource(i){
+  clearTimeout(pollTimer);activeSrc=i;renderSources();
+  note('Preparing '+streams[i].description+'…');
+  const job=await j(streams[i].resolveUrl);
+  applyJob(job);
+  return job;
+}
+function applyJob(job){
+  files=[...job.tracks].sort((a,b)=>(a.trackNumber||999)-(b.trackNumber||999)||a.name.localeCompare(b.name,undefined,{numeric:true}));
+  buildMap();renderTracks();
+  if(!job.finished){
+    note((job.status||'working')+' '+Math.round((job.progress||0)*100)+'%');
+    pollTimer=setTimeout(async()=>{try{applyJob(await j(job.jobUrl))}catch(e){note('Error: '+e.message)}},3000);
+  }else note(files.length+' files ready'+(streams[activeSrc]?' from '+streams[activeSrc].indexer:''));
+}
+async function autoSource(n){
   try{
-    const d=await j(base+'/stream/album/'+encodeURIComponent(album.id));
-    if(!d.streams.length){box.innerHTML='<p>No sources found. Check your indexers in the config.</p>';return}
-    box.innerHTML='<h3>Sources</h3>'+d.streams.map((s,i)=>`<div class="row"><div class="g">${s.cached?'<span class="badge">cached</span> ':''}<b>${esc(s.kind)}</b> ${esc(s.description)}<div class="mut">${mb(s.size)} ${s.seeders?('| '+s.seeders+' seeds'):''} | ${esc(s.indexer)}</div></div><button data-i="${i}">Use</button></div>`).join('');
-    box.querySelectorAll('button').forEach(b=>b.onclick=()=>resolve(d.streams[b.dataset.i]));
-  }catch(e){box.innerHTML='<p>Error: '+esc(e.message)+'</p>'}
+    if(!streams.length&&!(await loadStreams()))return false;
+    const cand=streams.map((s,i)=>i).filter(i=>artistOk(streams[i])&&!tried.has(i)).slice(0,5);
+    if(!cand.length){note('No untried release name contains the artist "'+album.artist+'".');return false}
+    for(const i of cand){
+      tried.add(i);
+      try{
+        const job=await useSource(i);
+        if(!job.finished&&!files.length)return false;
+        if(map[n]>=0)return true;
+        note('No exact match for "'+album.tracks[n].title+'" in that release, trying the next one…');
+      }catch(e){lastErr=e.message;note('Skipping source: '+e.message)}
+    }
+    note('No release had an exact match for "'+album.tracks[n].title+'". '+lastErr);
+    return false;
+  }catch(e){note('Error: '+e.message);return false}
 }
-async function resolve(s){
-  clearTimeout(pollTimer);
-  const box=$('#files');box.innerHTML='<p class="mut">Sending to Torbox…</p>';
-  try{poll(await j(s.resolveUrl))}catch(e){box.innerHTML='<p>Error: '+esc(e.message)+'</p>'}
+async function playTrack(n){
+  if(!album||!album.tracks[n])return;
+  curTrack=n;renderTracks();
+  if(!files.length||!(map[n]>=0)){if(!(await autoSource(n)))return}
+  startFile(map[n],n);
 }
-async function poll(job){
-  renderFiles(job);
-  if(!job.finished){pollTimer=setTimeout(async()=>{try{poll(await j(job.jobUrl))}catch(e){$('#files').insertAdjacentHTML('beforeend','<p>Error: '+esc(e.message)+'</p>')}},3000)}
+function startFile(k,n){
+  curTrack=n;
+  const a=$('#audio');a.src=files[k].url;a.play().catch(e=>log('play error',String(e)));
+  const t=n>=0?album.tracks[n]:null;
+  $('#now').textContent=t?album.artist+' – '+t.title:files[k].name;
+  renderTracks();
 }
-function renderFiles(job){
-  const box=$('#files');
-  const tracks=[...job.tracks].sort((a,b)=>(a.trackNumber||999)-(b.trackNumber||999)||a.name.localeCompare(b.name,undefined,{numeric:true}));
-  const keep=queue.length&&queue[0]&&tracks[0]&&queue[0].url===tracks[0].url;
-  if(!keep)queue=tracks;else queue=tracks;
-  box.innerHTML=`<h3>Tracks</h3><p class="mut">${esc(job.status)} ${Math.round((job.progress||0)*100)}%${job.finished?' (ready)':''}</p>`+
-  (tracks.length?tracks.map((t,i)=>{
-    const m=album&&album.tracks.find(x=>x.number===t.trackNumber);
-    return `<div class="row trk${i===cur?' on':''}" data-i="${i}"><div class="g">${t.trackNumber||''} ${esc(m?m.title:t.name)}<div class="mut">${esc(t.name)} ${mb(t.size)}</div></div></div>`}).join(''):'<p class="mut">Waiting for files…</p>');
-  box.querySelectorAll('.trk').forEach(r=>r.onclick=()=>play(Number(r.dataset.i)));
+function step(d){
+  if(!album||curTrack<0)return;
+  let n=curTrack;
+  for(;;){n+=d;if(n<0||n>=album.tracks.length)return;if(map[n]>=0){startFile(map[n],n);return}}
 }
-function play(i){
-  if(i<0||i>=queue.length)return;cur=i;
-  const a=$('#audio');a.src=queue[i].url;a.play().catch(e=>log('play error',String(e)));
-  $('#now').textContent=queue[i].name;
-  document.querySelectorAll('.trk').forEach((r,k)=>r.classList.toggle('on',k===i));
-}
-$('#audio').onended=()=>play(cur+1);
-$('#next').onclick=()=>play(cur+1);$('#prev').onclick=()=>play(cur-1);
+$('#audio').onended=()=>step(1);
+$('#next').onclick=()=>step(1);$('#prev').onclick=()=>step(-1);
 $('#load').onclick=loadManifest;$('#go').onclick=search;
 $('#q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
 $('#url').addEventListener('keydown',e=>{if(e.key==='Enter')loadManifest()});
