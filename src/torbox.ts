@@ -58,3 +58,26 @@ export async function cachedSet(key: string, hashes: string[]): Promise<Set<stri
     return new Set();
   }
 }
+
+export type LibraryItem = { id: string; kind: Kind; name: string; size: number };
+
+async function libSearch(key: string, words: string[]): Promise<LibraryItem[]> {
+  const q = words.join(' ').slice(0, 200);
+  if (!q) return [];
+  const d = await tb(key, `/downloads/search?query=${encodeURIComponent(q)}&type=torrent&type=usenet&limit=25`);
+  return (Array.isArray(d) ? d : []).map((x: any) => ({
+    id: String(x.id),
+    kind: (x.download_type === 'usenet' ? 'usenet' : 'torrent') as Kind,
+    name: String(x.name ?? ''),
+    size: Number(x.size ?? 0),
+  }));
+}
+
+// Searches the user's own Torbox account (torrents + usenet) by name and file name.
+export async function searchLibrary(key: string, artist: string, album: string): Promise<LibraryItem[]> {
+  const clean = (s: string) => s.replace(/[^\p{L}\p{N} ]+/gu, ' ').split(/\s+/).filter(Boolean);
+  const a = clean(artist).slice(0, 3);
+  const b = clean(album).slice(0, 7);
+  const first = await libSearch(key, [...a, ...b].slice(0, 10));
+  return first.length ? first : libSearch(key, b);
+}

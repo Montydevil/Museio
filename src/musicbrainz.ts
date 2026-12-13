@@ -9,16 +9,23 @@ function mb(path: string): Promise<any> {
   const hit = cache.get(path);
   if (hit && Date.now() - hit.t < 10 * 60 * 1000) return Promise.resolve(hit.v);
   const run = chain.then(async () => {
-    const wait = Math.max(0, last + 1100 - Date.now());
-    if (wait) await new Promise((r) => setTimeout(r, wait));
-    last = Date.now();
-    const res = await fetch(`${BASE}${path}${path.includes('?') ? '&' : '?'}fmt=json`, {
-      headers: { 'User-Agent': `aiomusic/0.2 ( ${config.mbContact} )` },
-    });
-    if (!res.ok) throw new Error(`MusicBrainz ${res.status}`);
-    const v = await res.json();
-    cache.set(path, { t: Date.now(), v });
-    return v;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const wait = Math.max(0, last + 1100 - Date.now());
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      last = Date.now();
+      const res = await fetch(`${BASE}${path}${path.includes('?') ? '&' : '?'}fmt=json`, {
+        headers: { 'User-Agent': `aiomusic/0.3 ( ${config.mbContact} )` },
+      });
+      if (res.status === 503 && attempt < 3) {
+        await new Promise((r) => setTimeout(r, 2000 * attempt));
+        continue;
+      }
+      if (!res.ok) throw new Error(`MusicBrainz ${res.status}`);
+      const v = await res.json();
+      cache.set(path, { t: Date.now(), v });
+      return v;
+    }
+    throw new Error('MusicBrainz unavailable');
   });
   chain = run.catch(() => undefined);
   return run;

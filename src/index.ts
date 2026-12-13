@@ -6,9 +6,9 @@ import { config } from './config.js';
 import { seal, unseal } from './crypto.js';
 import { searchAlbums, getAlbum } from './musicbrainz.js';
 import { searchAll, type UserConfig, type Candidate } from './indexers.js';
-import { addJob, getJob, cachedSet, streamUrl, type Kind } from './torbox.js';
+import { addJob, getJob, cachedSet, streamUrl, searchLibrary, type Kind } from './torbox.js';
 
-const app = Fastify({ logger: { redact: ['req.url'] }, trustProxy: true });
+const app = Fastify({ logger: { redact: ['req.url'] }, trustProxy: true, maxParamLength: 5000 });
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 app.addHook('onRequest', async (req, reply) => {
@@ -71,7 +71,7 @@ app.get('/:cfg/manifest.json', async (req) => {
   userCfg(req);
   return {
     id: 'community.aiomusic',
-    version: '0.2.0',
+    version: '0.3.0',
     name: 'AIOMusic',
     description: 'Music catalog, metadata and Torbox-backed streams',
     resources: ['catalog', 'meta', 'stream'],
@@ -121,13 +121,31 @@ app.get('/:cfg/meta/album/:id', async (req) => {
 
 app.get('/:cfg/stream/album/:id', async (req) => {
   const cfg = userCfg(req);
+  const cfgParam = (req.params as any).cfg;
   const mbid = strip((req.params as any).id).replace(/^mb:/, '');
   const album = await getAlbum(mbid);
-  const found = (await searchAll(cfg.indexers, album.artist, album.title)).filter((c) => relevant(c.title, album.title));
+  const base = baseOf(req);
+
+  const [library, indexed] = await Promise.all([
+    searchLibrary(cfg.torboxKey, album.artist, album.title).catch(() => []),
+    searchAll(cfg.indexers ?? [], album.artist, album.title),
+  ]);
+
+  const libStreams = library.map((l) => ({
+    name: `${l.kind} (your Torbox library)`,
+    description: l.name,
+    kind: l.kind,
+    cached: true,
+    size: l.size,
+    seeders: 0,
+    indexer: 'Torbox library',
+    resolveUrl: `${base}/${cfgParam}/resolve/${seal({ kind: l.kind, id: l.id })}`,
+  }));
+
+  const found = indexed.filter((c) => relevant(c.title, album.title));
   const hashes = found.filter((c) => c.infoHash).map((c) => c.infoHash as string).slice(0, 40);
   const cached = await cachedSet(cfg.torboxKey, hashes);
-  const base = baseOf(req);
-  const streams = found
+  const idxStreams = found
     .map((c) => {
       const isCached = !!c.infoHash && cached.has(c.infoHash);
       return { c, isCached, score: rank(c, isCached, cfg.preferFlac !== false) };
@@ -142,9 +160,10 @@ app.get('/:cfg/stream/album/:id', async (req) => {
       size: c.size,
       seeders: c.seeders,
       indexer: c.indexer,
-      resolveUrl: `${base}/${(req.params as any).cfg}/resolve/${seal({ kind: c.kind, source: c.source })}`,
+      resolveUrl: `${base}/${cfgParam}/resolve/${seal({ kind: c.kind, source: c.source })}`,
     }));
-  return { streams };
+
+  return { streams: [...libStreams, ...idxStreams] };
 });
 
 async function jobView(req: any, cfg: UserConfig, kind: Kind, id: string) {
@@ -168,13 +187,14 @@ async function jobView(req: any, cfg: UserConfig, kind: Kind, id: string) {
 
 app.get('/:cfg/resolve/:payload', async (req) => {
   const cfg = userCfg(req);
-  let p: { kind: Kind; source: string };
+  let p: { kind: Kind; source?: string; id?: string };
   try {
     p = unseal(strip((req.params as any).payload));
   } catch {
     throw fail(400, 'Invalid source payload');
   }
-  const id = await addJob(cfg.torboxKey, p.kind, p.source);
+  const id = p.id ?? (p.source ? await addJob(cfg.torboxKey, p.kind, p.source) : '');
+  if (!id) throw fail(400, 'Payload has no source');
   return jobView(req, cfg, p.kind, id);
 });
 
