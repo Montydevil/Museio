@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { type Decoded, type Fetcher, ydecode } from './nntp.js';
+import { getSet, fetchNzb, type EnCreds } from './easynews.js';
 
 const AUDIO = /\.(flac|mp3|m4a|aac|ogg|opus|wav)$/i;
 const ARCHIVE = /\.(rar|r\d{2,3}|7z|zip)$/i;
@@ -42,17 +43,40 @@ export function getCachedJob(id: string): UJob | undefined {
   return jobs.get(id);
 }
 
-export async function loadJob(source: string): Promise<UJob> {
+export async function loadJob(source: string, en?: EnCreds): Promise<UJob> {
   const id = createHash('sha1').update(source).digest('hex').slice(0, 16);
   const hit = jobs.get(id);
   if (hit) return hit;
-  const res = await fetch(source, { signal: AbortSignal.timeout(20000) });
-  if (!res.ok) throw new Error(`NZB download failed (${res.status})`);
-  const xml = await res.text();
-  if (!/<nzb/i.test(xml)) {
-    throw new Error(`Indexer did not return an NZB: ${xml.slice(0, 120).replace(/\s+/g, ' ')}`);
+  const all: { name: string; segs: Seg[] }[] = [];
+  if (source.startsWith('easynews:')) {
+    if (!en) throw new Error('The Easynews login is missing from this configuration');
+    const items = getSet(source.slice(9));
+    if (!items) throw new Error('Easynews results expired; search again');
+    let next = 0;
+    const worker = async () => {
+      while (next < items.length) {
+        const it = items[next++];
+        try {
+          const parsed = parseNzb(await fetchNzb(en, it))
+            .filter((f) => f.segs.length)
+            .sort((a, b) => b.segs.length - a.segs.length);
+          if (parsed[0]) all.push({ name: `${it.filename}.${it.ext}`, segs: parsed[0].segs });
+        } catch {
+          /* skip files whose NZB could not be generated */
+        }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    if (!all.length) throw new Error('Easynews returned no usable NZB files');
+  } else {
+    const res = await fetch(source, { signal: AbortSignal.timeout(20000) });
+    if (!res.ok) throw new Error(`NZB download failed (${res.status})`);
+    const xml = await res.text();
+    if (!/<nzb/i.test(xml)) {
+      throw new Error(`Indexer did not return an NZB: ${xml.slice(0, 120).replace(/\s+/g, ' ')}`);
+    }
+    all.push(...parseNzb(xml));
   }
-  const all = parseNzb(xml);
   const audio = all.filter((f) => AUDIO.test(f.name) && f.segs.length);
   if (!audio.length) {
     const packed = all.some((f) => ARCHIVE.test(f.name));

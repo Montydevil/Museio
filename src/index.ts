@@ -10,12 +10,14 @@ import { addJob, getJob, cachedSet, streamUrl, searchLibrary, type Kind } from '
 import { fetcherFor, testNntp, type NntpCfg } from './nntp.js';
 import { loadJob, getCachedJob, openFile, contentType, type UJob } from './usenet.js';
 import { UUID_RE, createUser, getConfig, verify, updateUser, deleteUser } from './store.js';
+import { searchEasynews, testEasynews, storeSet, type EnCreds, type EnItem } from './easynews.js';
 
 type Cfg = UserConfig & {
   useLibrary?: boolean;
   searchEngines?: Engine[];
   catalogs?: { id: string; enabled: boolean }[];
   nntp?: NntpCfg[];
+  easynews?: EnCreds;
 };
 
 const app = Fastify({ logger: { redact: ['req.url'] }, trustProxy: true, maxParamLength: 5000 });
@@ -43,6 +45,21 @@ function userCfg(req: any): Cfg {
   } catch {
     throw fail(400, 'Invalid config in URL');
   }
+}
+
+function providers(cfg: Cfg): NntpCfg[] {
+  const list = [...(cfg.nntp ?? [])];
+  if (cfg.easynews && !list.some((p) => p.host === 'news.easynews.com')) {
+    list.push({
+      host: 'news.easynews.com',
+      port: 563,
+      ssl: true,
+      user: cfg.easynews.username,
+      pass: cfg.easynews.password,
+      connections: 8,
+    });
+  }
+  return list;
 }
 
 function assertUrl(u: string) {
@@ -78,10 +95,21 @@ function normNntp(n: any): NntpCfg {
   };
 }
 
+function normEasynews(e: any): EnCreds | undefined {
+  const username = String(e?.username ?? '').trim().slice(0, 100);
+  const password = String(e?.password ?? '').slice(0, 200);
+  if (!username || !password) return undefined;
+  if (/[\r\n]/.test(username + password)) throw fail(400, 'Invalid Easynews credentials');
+  return { username, password };
+}
+
 function normalize(b: any): Cfg {
   const torboxKey = typeof b?.torboxKey === 'string' ? b.torboxKey.trim() : '';
   const nntp = (Array.isArray(b?.nntp) ? b.nntp : []).slice(0, 3).map(normNntp);
-  if (!torboxKey && !nntp.length) throw fail(400, 'Add a Torbox key or at least one NNTP provider');
+  const easynews = normEasynews(b?.easynews);
+  if (!torboxKey && !nntp.length && !easynews) {
+    throw fail(400, 'Add a Torbox key, an NNTP provider or an Easynews login');
+  }
   const indexers = (Array.isArray(b?.indexers) ? b.indexers : []).slice(0, 10).map((ix: any) => ({
     type: ix.type,
     url: String(ix.url ?? '').trim(),
@@ -104,6 +132,7 @@ function normalize(b: any): Cfg {
     torboxKey,
     indexers,
     nntp,
+    easynews,
     preferFlac: b?.preferFlac !== false,
     useLibrary: b?.useLibrary !== false,
     searchEngines: searchEngines.length ? searchEngines : ['musicbrainz'],
@@ -112,6 +141,7 @@ function normalize(b: any): Cfg {
 }
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ');
+const normA = (s: string) => s.toLowerCase().replace(/['\u2019`]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 function relevant(title: string, album: string): boolean {
   const words = norm(album).split(/\s+/).filter((w) => w.length > 1);
   if (!words.length) return true;
@@ -289,12 +319,22 @@ app.post('/api/test/nntp', async (req) => {
   }
 });
 
+app.post('/api/test/easynews', async (req) => {
+  const b = req.body as any;
+  try {
+    await testEasynews({ username: String(b?.username ?? '').trim(), password: String(b?.password ?? '') });
+    return { ok: true, message: 'Connected' };
+  } catch (e: any) {
+    return { ok: false, message: e.message };
+  }
+});
+
 app.get('/:cfg/manifest.json', async (req) => {
   const cfg = userCfg(req);
   const names = Object.fromEntries(CATALOGS.map((c) => [c.id, c.name]));
   return {
     id: 'community.aiomusic',
-    version: '0.6.0',
+    version: '0.7.0',
     name: 'AIOMusic',
     description: 'Music catalogs, metadata and usenet/debrid streams',
     resources: ['catalog', 'meta', 'stream'],
@@ -336,13 +376,16 @@ app.get('/:cfg/stream/album/:id', async (req) => {
   const cfgParam = (req.params as any).cfg;
   const album = await getAlbum(strip((req.params as any).id));
   const base = baseOf(req);
-  const canUsenet = !!(cfg.nntp?.length || cfg.torboxKey);
+  const canUsenet = providers(cfg).length > 0 || !!cfg.torboxKey;
 
-  const [library, indexed] = await Promise.all([
+  const [library, indexed, enItems] = await Promise.all([
     cfg.torboxKey && cfg.useLibrary !== false
       ? searchLibrary(cfg.torboxKey, album.artist, album.title).catch(() => [])
       : Promise.resolve([]),
     searchAll(cfg.indexers ?? [], album.artist, album.title),
+    cfg.easynews
+      ? searchEasynews(cfg.easynews, `${album.artist} ${album.title}`).catch(() => [] as EnItem[])
+      : Promise.resolve([] as EnItem[]),
   ]);
 
   const libStreams = library.map((l) => ({
@@ -355,6 +398,34 @@ app.get('/:cfg/stream/album/:id', async (req) => {
     indexer: 'Torbox library',
     resolveUrl: `${base}/${cfgParam}/resolve/${seal({ kind: l.kind, id: l.id })}`,
   }));
+
+  const enStreams: any[] = [];
+  if (cfg.easynews && enItems.length) {
+    const artist = normA(String(album.artist).split(/,|&/)[0]);
+    const seen = new Set<string>();
+    const items = enItems
+      .filter((i) => !artist || ` ${normA(`${i.subject} ${i.filename}`)} `.includes(` ${artist} `))
+      .filter((i) => {
+        const k = `${normA(i.filename)}.${i.ext}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      })
+      .sort((a, b) => Number(b.ext === 'flac') * (cfg.preferFlac !== false ? 1 : 0) - Number(a.ext === 'flac') * (cfg.preferFlac !== false ? 1 : 0))
+      .slice(0, 60);
+    if (items.length) {
+      enStreams.push({
+        name: 'usenet (Easynews)',
+        description: `Easynews: ${album.artist} - ${album.title} (${items.length} audio files)`,
+        kind: 'usenet',
+        cached: false,
+        size: items.reduce((s, i) => s + i.size, 0),
+        seeders: 0,
+        indexer: 'Easynews',
+        resolveUrl: `${base}/${cfgParam}/resolve/${seal({ kind: 'usenet', source: `easynews:${storeSet(items)}` })}`,
+      });
+    }
+  }
 
   const found = indexed.filter(
     (c) => relevant(c.title, album.title) && (c.kind === 'usenet' ? canUsenet : !!cfg.torboxKey),
@@ -379,7 +450,7 @@ app.get('/:cfg/stream/album/:id', async (req) => {
       resolveUrl: `${base}/${cfgParam}/resolve/${seal({ kind: c.kind, source: c.source })}`,
     }));
 
-  return { streams: [...libStreams, ...idxStreams] };
+  return { streams: [...libStreams, ...enStreams, ...idxStreams] };
 });
 
 async function jobView(req: any, cfg: Cfg, kind: Kind, id: string) {
@@ -427,9 +498,9 @@ app.get('/:cfg/resolve/:payload', async (req) => {
   } catch {
     throw fail(400, 'Invalid source payload');
   }
-  if (p.kind === 'usenet' && p.source && cfg.nntp?.length) {
+  if (p.kind === 'usenet' && p.source && providers(cfg).length) {
     try {
-      return nntpView(req, await loadJob(p.source));
+      return nntpView(req, await loadJob(p.source, cfg.easynews));
     } catch (e: any) {
       throw fail(422, e.message);
     }
@@ -455,10 +526,11 @@ app.get('/:cfg/nntp/:job/:idx', async (req, reply) => {
   const { job: jid, idx } = req.params as any;
   const job = getCachedJob(jid);
   if (!job) throw fail(404, 'Stream session expired; click the release again');
-  if (!cfg.nntp?.length) throw fail(400, 'No NNTP provider configured');
+  const provs = providers(cfg);
+  if (!provs.length) throw fail(400, 'No NNTP provider configured');
   let r;
   try {
-    r = await openFile(job, fetcherFor(cfg.nntp), Number(idx), req.headers.range);
+    r = await openFile(job, fetcherFor(provs), Number(idx), req.headers.range);
   } catch (e: any) {
     throw fail(502, `Usenet fetch failed: ${e.message}`);
   }

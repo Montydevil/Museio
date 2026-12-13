@@ -22,7 +22,7 @@ footer.bar{position:fixed;left:0;right:0;bottom:0;background:#0f1016;border-top:
 @media(max-width:700px){.ix{grid-template-columns:1fr}}
 textarea{font-family:monospace;height:90px}
 </style></head><body>
-<header><span class="logo">AIOMusic</span><span class="ver">v0.6</span></header>
+<header><span class="logo">AIOMusic</span><span class="ver">v0.7</span></header>
 <nav id="tabs"></nav>
 <main id="panel"></main>
 <footer class="bar"><span id="msg" class="mut"></span><button class="btn pri" onclick="save()">Save Configuration</button></footer>
@@ -35,7 +35,7 @@ const ENG={
 };
 let tab='providers',manifestUrl='',dragFrom=-1;
 const A={uuid:localStorage.getItem('aiomusic_uuid')||'',password:'',loggedIn:false};
-const S={torboxKey:'',indexers:[],nntp:[],preferFlac:true,useLibrary:true,searchEngines:['deezer','musicbrainz'],catalogs:[{id:'dz-charts',enabled:true},{id:'dz-new',enabled:true}]};
+const S={torboxKey:'',indexers:[],nntp:[],easynews:{username:'',password:''},preferFlac:true,useLibrary:true,searchEngines:['deezer','musicbrainz'],catalogs:[{id:'dz-charts',enabled:true},{id:'dz-new',enabled:true}]};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=id=>document.getElementById(id);
 function msg(t,bad){const m=$('msg');m.textContent=t;m.className=bad?'bad':'mut'}
@@ -56,17 +56,20 @@ function rCatalogs(){
 }
 function dropOn(i){if(dragFrom<0||dragFrom===i)return;const [m]=S.catalogs.splice(dragFrom,1);S.catalogs.splice(i,0,m);dragFrom=-1;render()}
 function rSources(){
-  return `<h2>Sources</h2><p class="mut">Usenet releases found by your indexers stream straight from your NNTP provider. Torrents and your Torbox library need a Torbox key.</p>
+  return `<h2>Sources</h2><p class="mut">Usenet releases found by your indexers or by Easynews stream straight from your NNTP provider. Torrents and your Torbox library need a Torbox key.</p>
   <label class="card row"><div class="grow"><b>Your Torbox library</b><div class="mut">Search items already in your Torbox account and list them first. Needs a Torbox key.</div></div><input type="checkbox" ${S.useLibrary?'checked':''} onchange="S.useLibrary=this.checked"></label>
   <label class="card row"><div class="grow"><b>Prefer FLAC</b><div class="mut">Rank lossless releases above MP3.</div></div><input type="checkbox" ${S.preferFlac?'checked':''} onchange="S.preferFlac=this.checked"></label>`;
 }
 function rIntegrations(){
   return `<h2>Integrations</h2>
+  <div class="card"><b>Easynews</b><div class="mut">Searches Easynews for audio files and streams them using the same login on news.easynews.com. No indexer needed.</div>
+  <div class="row" style="margin-top:.5rem"><input type="text" class="grow" placeholder="Easynews username" autocomplete="off" value="${esc(S.easynews.username)}" oninput="S.easynews.username=this.value"><input type="password" class="grow" placeholder="Easynews password" autocomplete="off" value="${esc(S.easynews.password)}" oninput="S.easynews.password=this.value"><button class="btn" onclick="testEn()">Test</button></div><div id="enres" class="mut"></div></div>
   <div class="card"><b>Usenet providers (NNTP)</b><div class="mut">Your own usenet account. Releases stream directly from it, with no download step and no extra server. Up to 3 providers, tried in order if an article is missing.</div><div>${S.nntp.map(nnRow).join('')}</div><button class="btn" onclick="addNn()">Add provider</button></div>
   <div class="card"><b>Indexers</b><div class="mut">Newznab (usenet) or Torznab endpoints with your own API key, for example NZBGeek at https://api.nzbgeek.info/api.</div><div id="ixlist">${S.indexers.map(ixRow).join('')}</div><button class="btn" onclick="addIx()">Add indexer</button></div>
   <div class="card"><b>Torbox (optional)</b><div class="mut">Only for torrents and your Torbox library. Leave empty if you use usenet only.</div>
   <div class="row" style="margin-top:.5rem"><input type="password" class="grow" autocomplete="off" value="${esc(S.torboxKey)}" oninput="S.torboxKey=this.value"><button class="btn" onclick="testTorbox()">Test</button></div><div id="tbres" class="mut"></div></div>`;
 }
+async function testEn(){show('enres',{ok:true,message:'Testing...'});try{show('enres',await post('/api/test/easynews',S.easynews))}catch(e){show('enres',{ok:false,message:e.message})}}
 function nnRow(n,i){
   return `<div class="nn"><select onchange="preset(${i},this.value)"><option value="">Preset...</option><option value="news.newshosting.com">Newshosting</option><option value="news.tweaknews.eu">TweakNews</option><option value="news.easynews.com">Easynews</option></select>
   <input type="text" placeholder="news.example.com" value="${esc(n.host)}" oninput="S.nntp[${i}].host=this.value">
@@ -122,6 +125,7 @@ function merge(c){
   if(typeof c.torboxKey==='string')S.torboxKey=c.torboxKey;
   if(Array.isArray(c.indexers))S.indexers=c.indexers.map(x=>({type:x.type==='torznab'?'torznab':'newznab',url:x.url||'',apiKey:x.apiKey||'',name:x.name}));
   if(Array.isArray(c.nntp))S.nntp=c.nntp.slice(0,3).map(x=>({host:x.host||'',port:Number(x.port)||563,ssl:x.ssl!==false,user:x.user||'',pass:x.pass||'',connections:Number(x.connections)||8}));
+  S.easynews=c.easynews?{username:c.easynews.username||'',password:c.easynews.password||''}:{username:'',password:''};
   if(typeof c.preferFlac==='boolean')S.preferFlac=c.preferFlac;
   if(typeof c.useLibrary==='boolean')S.useLibrary=c.useLibrary;
   if(Array.isArray(c.searchEngines)&&c.searchEngines.length)S.searchEngines=c.searchEngines;
