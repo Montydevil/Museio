@@ -7,11 +7,14 @@ import { seal, unseal } from './crypto.js';
 import { search, getAlbum, browse, CATALOGS, type Engine, type AlbumLite } from './providers.js';
 import { searchAll, type UserConfig, type Candidate } from './indexers.js';
 import { addJob, getJob, cachedSet, streamUrl, searchLibrary, type Kind } from './torbox.js';
+import { fetcherFor, testNntp, type NntpCfg } from './nntp.js';
+import { loadJob, getCachedJob, openFile, contentType, type UJob } from './usenet.js';
 
 type Cfg = UserConfig & {
   useLibrary?: boolean;
   searchEngines?: Engine[];
   catalogs?: { id: string; enabled: boolean }[];
+  nntp?: NntpCfg[];
 };
 
 const app = Fastify({ logger: { redact: ['req.url'] }, trustProxy: true, maxParamLength: 5000 });
@@ -40,20 +43,39 @@ function assertUrl(u: string) {
   try {
     url = new URL(u);
   } catch {
-    throw fail(400, 'Invalid indexer URL');
+    throw fail(400, 'Invalid URL');
   }
-  if (!/^https?:$/.test(url.protocol)) throw fail(400, 'Indexer URL must be http(s)');
+  if (!/^https?:$/.test(url.protocol)) throw fail(400, 'URL must be http(s)');
   if (process.env.ALLOW_PRIVATE_URLS === 'true') return;
   const h = url.hostname.toLowerCase();
   const priv =
     h === 'localhost' || h === '[::1]' || !h.includes('.') || h.endsWith('.local') || h.endsWith('.internal') ||
     /^(127|10|0)\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^169\.254\./.test(h);
-  if (priv) throw fail(400, 'Private/local indexer URLs are disabled on this server (set ALLOW_PRIVATE_URLS=true to allow)');
+  if (priv) throw fail(400, 'Private/local addresses are disabled on this server (set ALLOW_PRIVATE_URLS=true to allow)');
+}
+
+function normNntp(n: any): NntpCfg {
+  const host = String(n?.host ?? '').trim().toLowerCase();
+  const user = String(n?.user ?? '');
+  const pass = String(n?.pass ?? '');
+  if (!host || /[^a-z0-9.-]/.test(host)) throw fail(400, 'Invalid NNTP host');
+  if (/[\r\n]/.test(user + pass)) throw fail(400, 'Invalid NNTP credentials');
+  assertUrl(`https://${host}`);
+  return {
+    host,
+    port: Number(n?.port) || 563,
+    ssl: n?.ssl !== false,
+    user,
+    pass,
+    connections: Math.min(30, Math.max(1, Number(n?.connections) || 8)),
+  };
 }
 
 function normalize(b: any): Cfg {
-  if (!b?.torboxKey || typeof b.torboxKey !== 'string' || !b.torboxKey.trim()) throw fail(400, 'Torbox API key is required');
-  const indexers = (Array.isArray(b.indexers) ? b.indexers : []).slice(0, 10).map((ix: any) => ({
+  const torboxKey = typeof b?.torboxKey === 'string' ? b.torboxKey.trim() : '';
+  const nntp = (Array.isArray(b?.nntp) ? b.nntp : []).slice(0, 3).map(normNntp);
+  if (!torboxKey && !nntp.length) throw fail(400, 'Add a Torbox key or at least one NNTP provider');
+  const indexers = (Array.isArray(b?.indexers) ? b.indexers : []).slice(0, 10).map((ix: any) => ({
     type: ix.type,
     url: String(ix.url ?? '').trim(),
     apiKey: String(ix.apiKey ?? '').trim(),
@@ -63,19 +85,20 @@ function normalize(b: any): Cfg {
     if (!['newznab', 'torznab'].includes(ix.type) || !ix.apiKey) throw fail(400, 'Each indexer needs a type and an API key');
     assertUrl(ix.url);
   }
-  const searchEngines: Engine[] = (Array.isArray(b.searchEngines) ? b.searchEngines : []).filter(
+  const searchEngines: Engine[] = (Array.isArray(b?.searchEngines) ? b.searchEngines : []).filter(
     (e: string) => e === 'musicbrainz' || e === 'deezer',
   );
   const known = CATALOGS.map((c) => c.id);
-  const catalogs = (Array.isArray(b.catalogs) ? b.catalogs : [])
+  const catalogs = (Array.isArray(b?.catalogs) ? b.catalogs : [])
     .filter((c: any) => known.includes(c.id))
     .map((c: any) => ({ id: c.id as string, enabled: c.enabled !== false }));
   for (const id of known) if (!catalogs.find((c: any) => c.id === id)) catalogs.push({ id, enabled: true });
   return {
-    torboxKey: b.torboxKey.trim(),
+    torboxKey,
     indexers,
-    preferFlac: b.preferFlac !== false,
-    useLibrary: b.useLibrary !== false,
+    nntp,
+    preferFlac: b?.preferFlac !== false,
+    useLibrary: b?.useLibrary !== false,
     searchEngines: searchEngines.length ? searchEngines : ['musicbrainz'],
     catalogs,
   };
@@ -168,14 +191,23 @@ app.post('/api/test/indexer', async (req) => {
   }
 });
 
+app.post('/api/test/nntp', async (req) => {
+  try {
+    await testNntp(normNntp(req.body));
+    return { ok: true, message: 'Connected and authenticated' };
+  } catch (e: any) {
+    return { ok: false, message: e.message };
+  }
+});
+
 app.get('/:cfg/manifest.json', async (req) => {
   const cfg = userCfg(req);
   const names = Object.fromEntries(CATALOGS.map((c) => [c.id, c.name]));
   return {
     id: 'community.aiomusic',
-    version: '0.4.0',
+    version: '0.5.0',
     name: 'AIOMusic',
-    description: 'Music catalogs, metadata and Torbox-backed streams',
+    description: 'Music catalogs, metadata and usenet/debrid streams',
     resources: ['catalog', 'meta', 'stream'],
     types: ['album'],
     idPrefixes: ['mb:', 'dz:'],
@@ -215,9 +247,12 @@ app.get('/:cfg/stream/album/:id', async (req) => {
   const cfgParam = (req.params as any).cfg;
   const album = await getAlbum(strip((req.params as any).id));
   const base = baseOf(req);
+  const canUsenet = !!(cfg.nntp?.length || cfg.torboxKey);
 
   const [library, indexed] = await Promise.all([
-    cfg.useLibrary === false ? Promise.resolve([]) : searchLibrary(cfg.torboxKey, album.artist, album.title).catch(() => []),
+    cfg.torboxKey && cfg.useLibrary !== false
+      ? searchLibrary(cfg.torboxKey, album.artist, album.title).catch(() => [])
+      : Promise.resolve([]),
     searchAll(cfg.indexers ?? [], album.artist, album.title),
   ]);
 
@@ -232,9 +267,11 @@ app.get('/:cfg/stream/album/:id', async (req) => {
     resolveUrl: `${base}/${cfgParam}/resolve/${seal({ kind: l.kind, id: l.id })}`,
   }));
 
-  const found = indexed.filter((c) => relevant(c.title, album.title));
+  const found = indexed.filter(
+    (c) => relevant(c.title, album.title) && (c.kind === 'usenet' ? canUsenet : !!cfg.torboxKey),
+  );
   const hashes = found.filter((c) => c.infoHash).map((c) => c.infoHash as string).slice(0, 40);
-  const cached = await cachedSet(cfg.torboxKey, hashes);
+  const cached = cfg.torboxKey ? await cachedSet(cfg.torboxKey, hashes) : new Set<string>();
   const idxStreams = found
     .map((c) => {
       const isCached = !!c.infoHash && cached.has(c.infoHash);
@@ -275,6 +312,24 @@ async function jobView(req: any, cfg: Cfg, kind: Kind, id: string) {
   };
 }
 
+function nntpView(req: any, job: UJob) {
+  const base = baseOf(req);
+  return {
+    kind: 'usenet',
+    id: job.id,
+    status: 'streaming',
+    finished: true,
+    progress: 1,
+    jobUrl: `${base}/${req.params.cfg}/job/usenet/${job.id}`,
+    tracks: job.files.map((f, i) => ({
+      name: f.name,
+      trackNumber: trackNo(f.name),
+      size: f.size,
+      url: `${base}/${req.params.cfg}/nntp/${job.id}/${i}`,
+    })),
+  };
+}
+
 app.get('/:cfg/resolve/:payload', async (req) => {
   const cfg = userCfg(req);
   let p: { kind: Kind; source?: string; id?: string };
@@ -283,6 +338,14 @@ app.get('/:cfg/resolve/:payload', async (req) => {
   } catch {
     throw fail(400, 'Invalid source payload');
   }
+  if (p.kind === 'usenet' && p.source && cfg.nntp?.length) {
+    try {
+      return nntpView(req, await loadJob(p.source));
+    } catch (e: any) {
+      throw fail(422, e.message);
+    }
+  }
+  if (!cfg.torboxKey) throw fail(400, 'This source needs a Torbox key (or an NNTP provider for usenet)');
   const id = p.id ?? (p.source ? await addJob(cfg.torboxKey, p.kind, p.source) : '');
   if (!id) throw fail(400, 'Payload has no source');
   return jobView(req, cfg, p.kind, id);
@@ -292,13 +355,43 @@ app.get('/:cfg/job/:kind/:id', async (req) => {
   const cfg = userCfg(req);
   const { kind, id } = req.params as any;
   if (kind !== 'torrent' && kind !== 'usenet') throw fail(400, 'bad kind');
+  const nj = getCachedJob(id);
+  if (nj) return nntpView(req, nj);
+  if (!cfg.torboxKey) throw fail(404, 'Stream session expired; click the release again');
   return jobView(req, cfg, kind, id);
+});
+
+app.get('/:cfg/nntp/:job/:idx', async (req, reply) => {
+  const cfg = userCfg(req);
+  const { job: jid, idx } = req.params as any;
+  const job = getCachedJob(jid);
+  if (!job) throw fail(404, 'Stream session expired; click the release again');
+  if (!cfg.nntp?.length) throw fail(400, 'No NNTP provider configured');
+  let r;
+  try {
+    r = await openFile(job, fetcherFor(cfg.nntp), Number(idx), req.headers.range);
+  } catch (e: any) {
+    throw fail(502, `Usenet fetch failed: ${e.message}`);
+  }
+  if (!r.stream) {
+    reply.code(416).header('Content-Range', `bytes */${r.size}`);
+    return reply.send();
+  }
+  reply.code(r.status).headers({
+    'Content-Type': contentType(r.name),
+    'Accept-Ranges': 'bytes',
+    'Content-Length': String(r.end - r.start + 1),
+    'Cache-Control': 'no-store',
+    ...(r.status === 206 ? { 'Content-Range': `bytes ${r.start}-${r.end}/${r.size}` } : {}),
+  });
+  return reply.send(r.stream);
 });
 
 app.get('/:cfg/file/:kind/:id/:file', async (req, reply) => {
   const cfg = userCfg(req);
   const { kind, id, file } = req.params as any;
   if (kind !== 'torrent' && kind !== 'usenet') throw fail(400, 'bad kind');
+  if (!cfg.torboxKey) throw fail(400, 'Torbox key required');
   const url = await streamUrl(cfg.torboxKey, kind, id, file);
   return reply.redirect(url);
 });

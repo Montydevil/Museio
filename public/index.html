@@ -17,10 +17,11 @@ button.btn{padding:.55rem .9rem;border-radius:8px;border:1px solid var(--bd);bac
 .grip{cursor:grab;color:var(--mut);padding:0 .3rem}.ok{color:var(--ok)}.bad{color:var(--bad)}
 footer.bar{position:fixed;left:0;right:0;bottom:0;background:#0f1016;border-top:1px solid var(--bd);padding:.7rem 1.2rem;display:flex;justify-content:flex-end;align-items:center;gap:1rem}
 .ix{display:grid;grid-template-columns:120px 1fr 1fr auto auto;gap:.5rem;align-items:center;margin:.5rem 0}
+.nn{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.5rem;align-items:center;margin:.6rem 0;padding-bottom:.6rem;border-bottom:1px solid var(--bd)}
 @media(max-width:700px){.ix{grid-template-columns:1fr}}
 textarea{font-family:monospace;height:90px}
 </style></head><body>
-<header><span class="logo">AIOMusic</span><span class="ver">v0.4</span></header>
+<header><span class="logo">AIOMusic</span><span class="ver">v0.5</span></header>
 <nav id="tabs"></nav>
 <main id="panel"></main>
 <footer class="bar"><span id="msg" class="mut"></span><button class="btn pri" onclick="save()">Save Configuration</button></footer>
@@ -32,7 +33,7 @@ const ENG={
   deezer:{name:'Deezer',desc:'Public catalog API, no key needed. Fast search, covers and charts. Also powers the Top albums and New releases catalogs.'}
 };
 let tab='providers',manifestUrl='',dragFrom=-1;
-const S={torboxKey:'',indexers:[],preferFlac:true,useLibrary:true,searchEngines:['musicbrainz','deezer'],catalogs:[{id:'dz-charts',enabled:true},{id:'dz-new',enabled:true}]};
+const S={torboxKey:'',indexers:[],nntp:[],preferFlac:true,useLibrary:true,searchEngines:['deezer','musicbrainz'],catalogs:[{id:'dz-charts',enabled:true},{id:'dz-new',enabled:true}]};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=id=>document.getElementById(id);
 function msg(t,bad){const m=$('msg');m.textContent=t;m.className=bad?'bad':'mut'}
@@ -42,26 +43,42 @@ function render(){
   $('panel').innerHTML=({providers:rProviders,catalogs:rCatalogs,sources:rSources,integrations:rIntegrations,config:rConfig})[tab]();
 }
 function rProviders(){
-  return `<h2>Providers &amp; search</h2><p class="mut">Choose which metadata providers answer searches. Results from enabled providers are combined.</p>`+
+  return `<h2>Providers &amp; search</h2><p class="mut">Choose which metadata providers answer searches. Results from enabled providers are combined, in the order Deezer then MusicBrainz.</p>`+
   Object.entries(ENG).map(([k,e])=>`<label class="card row"><div class="grow"><b>${e.name}</b><div class="mut">${e.desc}</div></div><input type="checkbox" ${S.searchEngines.includes(k)?'checked':''} onchange="toggleEngine('${k}',this.checked)"></label>`).join('')+
   `<div class="card"><b>Artwork</b><div class="mut">Covers come from Cover Art Archive for MusicBrainz albums and from Deezer for Deezer albums. Last.fm, Discogs and Fanart.tv are not wired up yet.</div></div>`;
 }
-function toggleEngine(k,on){S.searchEngines=S.searchEngines.filter(x=>x!==k);if(on)S.searchEngines.push(k)}
+function toggleEngine(k,on){S.searchEngines=S.searchEngines.filter(x=>x!==k);if(on)S.searchEngines.push(k);S.searchEngines.sort((a,b)=>(a==='deezer'?0:1)-(b==='deezer'?0:1))}
 function rCatalogs(){
   return `<h2>Catalogs</h2><p class="mut">Drag to reorder, toggle to show or hide. Search is always available.</p><ul style="list-style:none;padding:0">`+
   S.catalogs.map((c,i)=>`<li class="card row" draggable="true" ondragstart="dragFrom=${i}" ondragover="event.preventDefault()" ondrop="dropOn(${i})"><span class="grip">&#8942;&#8942;</span><span class="grow">${esc(CAT_NAMES[c.id]||c.id)}</span><input type="checkbox" ${c.enabled?'checked':''} onchange="S.catalogs[${i}].enabled=this.checked"></li>`).join('')+`</ul>`;
 }
 function dropOn(i){if(dragFrom<0||dragFrom===i)return;const [m]=S.catalogs.splice(dragFrom,1);S.catalogs.splice(i,0,m);dragFrom=-1;render()}
 function rSources(){
-  return `<h2>Sources</h2><p class="mut">How streams are found and ranked when you open an album.</p>
-  <label class="card row"><div class="grow"><b>Your Torbox library</b><div class="mut">Search torrents and usenet items already in your Torbox account and list them first.</div></div><input type="checkbox" ${S.useLibrary?'checked':''} onchange="S.useLibrary=this.checked"></label>
-  <label class="card row"><div class="grow"><b>Prefer FLAC</b><div class="mut">Rank lossless releases above MP3. Torbox-cached results always rank first.</div></div><input type="checkbox" ${S.preferFlac?'checked':''} onchange="S.preferFlac=this.checked"></label>`;
+  return `<h2>Sources</h2><p class="mut">Usenet releases found by your indexers stream straight from your NNTP provider. Torrents and your Torbox library need a Torbox key.</p>
+  <label class="card row"><div class="grow"><b>Your Torbox library</b><div class="mut">Search items already in your Torbox account and list them first. Needs a Torbox key.</div></div><input type="checkbox" ${S.useLibrary?'checked':''} onchange="S.useLibrary=this.checked"></label>
+  <label class="card row"><div class="grow"><b>Prefer FLAC</b><div class="mut">Rank lossless releases above MP3.</div></div><input type="checkbox" ${S.preferFlac?'checked':''} onchange="S.preferFlac=this.checked"></label>`;
 }
 function rIntegrations(){
-  return `<h2>Integrations</h2><div class="card"><b>Torbox</b><div class="mut">Your API key from torbox.app settings. Stored only inside your encrypted manifest URL.</div>
-  <div class="row" style="margin-top:.5rem"><input type="password" class="grow" autocomplete="off" value="${esc(S.torboxKey)}" oninput="S.torboxKey=this.value"><button class="btn" onclick="testTorbox()">Test</button></div><div id="tbres" class="mut"></div></div>
-  <div class="card"><b>Indexers</b><div class="mut">Newznab (usenet) or Torznab (Jackett/Prowlarr) endpoints with your own API key.</div><div id="ixlist">${S.indexers.map(ixRow).join('')}</div><button class="btn" onclick="addIx()">Add indexer</button></div>`;
+  return `<h2>Integrations</h2>
+  <div class="card"><b>Usenet providers (NNTP)</b><div class="mut">Your own usenet account. Releases stream directly from it, with no download step and no extra server. Up to 3 providers, tried in order if an article is missing.</div><div>${S.nntp.map(nnRow).join('')}</div><button class="btn" onclick="addNn()">Add provider</button></div>
+  <div class="card"><b>Indexers</b><div class="mut">Newznab (usenet) or Torznab endpoints with your own API key, for example NZBGeek at https://api.nzbgeek.info/api.</div><div id="ixlist">${S.indexers.map(ixRow).join('')}</div><button class="btn" onclick="addIx()">Add indexer</button></div>
+  <div class="card"><b>Torbox (optional)</b><div class="mut">Only for torrents and your Torbox library. Leave empty if you use usenet only.</div>
+  <div class="row" style="margin-top:.5rem"><input type="password" class="grow" autocomplete="off" value="${esc(S.torboxKey)}" oninput="S.torboxKey=this.value"><button class="btn" onclick="testTorbox()">Test</button></div><div id="tbres" class="mut"></div></div>`;
 }
+function nnRow(n,i){
+  return `<div class="nn"><select onchange="preset(${i},this.value)"><option value="">Preset...</option><option value="news.newshosting.com">Newshosting</option><option value="news.tweaknews.eu">TweakNews</option><option value="news.easynews.com">Easynews</option></select>
+  <input type="text" placeholder="news.example.com" value="${esc(n.host)}" oninput="S.nntp[${i}].host=this.value">
+  <input type="text" placeholder="Port" value="${esc(n.port)}" oninput="S.nntp[${i}].port=Number(this.value)">
+  <label class="row"><input type="checkbox" ${n.ssl?'checked':''} onchange="S.nntp[${i}].ssl=this.checked"> SSL</label>
+  <input type="text" placeholder="Username" autocomplete="off" value="${esc(n.user)}" oninput="S.nntp[${i}].user=this.value">
+  <input type="password" placeholder="Password" autocomplete="off" value="${esc(n.pass)}" oninput="S.nntp[${i}].pass=this.value">
+  <input type="text" placeholder="Connections" value="${esc(n.connections)}" oninput="S.nntp[${i}].connections=Number(this.value)">
+  <div class="row"><button class="btn" onclick="testNn(${i})">Test</button><button class="btn dng" onclick="delNn(${i})">Remove</button></div><div id="nnres${i}" class="mut"></div></div>`;
+}
+function addNn(){if(S.nntp.length>=3)return;S.nntp.push({host:'',port:563,ssl:true,user:'',pass:'',connections:8});render()}
+function delNn(i){S.nntp.splice(i,1);render()}
+function preset(i,h){if(!h)return;S.nntp[i].host=h;S.nntp[i].port=563;S.nntp[i].ssl=true;render()}
+async function testNn(i){show('nnres'+i,{ok:true,message:'Testing...'});try{show('nnres'+i,await post('/api/test/nntp',S.nntp[i]))}catch(e){show('nnres'+i,{ok:false,message:e.message})}}
 function ixRow(ix,i){
   return `<div class="ix"><select onchange="S.indexers[${i}].type=this.value"><option value="newznab" ${ix.type==='newznab'?'selected':''}>Newznab</option><option value="torznab" ${ix.type==='torznab'?'selected':''}>Torznab</option></select>
   <input type="text" placeholder="https://indexer.example/api" value="${esc(ix.url)}" oninput="S.indexers[${i}].url=this.value">
@@ -88,6 +105,7 @@ function merge(c){
   if(!c)return;
   if(typeof c.torboxKey==='string')S.torboxKey=c.torboxKey;
   if(Array.isArray(c.indexers))S.indexers=c.indexers.map(x=>({type:x.type==='torznab'?'torznab':'newznab',url:x.url||'',apiKey:x.apiKey||'',name:x.name}));
+  if(Array.isArray(c.nntp))S.nntp=c.nntp.slice(0,3).map(x=>({host:x.host||'',port:Number(x.port)||563,ssl:x.ssl!==false,user:x.user||'',pass:x.pass||'',connections:Number(x.connections)||8}));
   if(typeof c.preferFlac==='boolean')S.preferFlac=c.preferFlac;
   if(typeof c.useLibrary==='boolean')S.useLibrary=c.useLibrary;
   if(Array.isArray(c.searchEngines)&&c.searchEngines.length)S.searchEngines=c.searchEngines;
