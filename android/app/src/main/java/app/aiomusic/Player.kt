@@ -1,11 +1,17 @@
 package app.aiomusic
 
 import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -16,15 +22,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -46,9 +49,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -59,8 +67,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.media3.common.Player as MediaPlayer
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.delay
@@ -71,13 +82,45 @@ private val White70 = Color.White.copy(alpha = 0.7f)
 
 private fun clearOf(progress: Float): Float = ((1f - progress) * 2f).coerceIn(0f, 1f)
 
+private class DockShape(
+    val t: Float,
+    val side: Float,
+    val miniH: Float,
+    val bottom: Float,
+    val openR: Float,
+    val miniR: Float,
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val left = side * t
+        val right = size.width - side * t
+        val b = size.height - bottom * t
+        val top = (size.height - bottom - miniH) * t
+        val rt = openR + (miniR - openR) * t
+        val rb = miniR * t
+        return Outline.Rounded(
+            RoundRect(
+                left = left, top = top, right = right, bottom = b,
+                topLeftCornerRadius = CornerRadius(rt),
+                topRightCornerRadius = CornerRadius(rt),
+                bottomRightCornerRadius = CornerRadius(rb),
+                bottomLeftCornerRadius = CornerRadius(rb),
+            ),
+        )
+    }
+}
+
 @Composable
 fun PlayerHost(vm: MainVM) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val topShape = remember { RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val heightPx = with(density) { maxHeight.toPx() }
+        val sidePx = with(density) { 10.dp.toPx() }
+        val miniHPx = with(density) { 60.dp.toPx() }
+        val navInset = WindowInsets.navigationBars.getBottom(density)
+        val bottomPx = with(density) { 86.dp.toPx() } + navInset
+        val openR = with(density) { 28.dp.toPx() }
+        val miniR = with(density) { 22.dp.toPx() }
         val offset = remember { Animatable(heightPx) }
         val settle = remember { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow) }
         LaunchedEffect(vm.showNow) {
@@ -93,9 +136,9 @@ fun PlayerHost(vm: MainVM) {
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationY = offset.value
-                        alpha = (progress() * 4f).coerceIn(0f, 1f)
-                        shape = topShape
+                        val p = progress()
+                        alpha = (p / 0.15f).coerceIn(0f, 1f)
+                        shape = DockShape(1f - p, sidePx, miniHPx, bottomPx, openR, miniR)
                         clip = true
                     }
                     .draggable(
@@ -132,10 +175,12 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
     val base by animateColorAsState(art?.base ?: Color(0xFF1C1C1E), tween(600), label = "base")
     val glow by animateColorAsState(art?.accent ?: MaterialTheme.colorScheme.primary, tween(600), label = "glow")
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var showOutput by rememberSaveable { mutableStateOf(false) }
     var drag by remember { mutableStateOf<Float?>(null) }
     val dur = maxOf(vm.duration, 1L).toFloat()
     val slabShape = remember { RoundedCornerShape(32.dp) }
-    val slabBrush = remember { Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.07f))) }
+    val artShape = remember { RoundedCornerShape(24.dp) }
+    BackHandler(enabled = showOutput) { showOutput = false }
 
     Box(Modifier.fillMaxSize().background(base)) {
         if (!blurOk) {
@@ -169,8 +214,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
             Box(
                 Modifier.fillMaxSize().systemBarsPadding().padding(10.dp)
                     .graphicsLayer { alpha = ((progress() - 0.5f) * 2f).coerceIn(0f, 1f) }
-                    .clip(slabShape)
-                    .background(slabBrush),
+                    .glass(slabShape),
             ) {
                 Column(
                     Modifier.fillMaxSize().padding(horizontal = 20.dp),
@@ -190,7 +234,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                             } else {
                                 AsyncImage(
                                     model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(PH),
+                                    modifier = Modifier.fillMaxSize().clip(artShape).background(PH).carved(artShape),
                                 )
                             }
                         }
@@ -226,39 +270,32 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         Text(fmt(vm.duration), fontSize = 12.sp, color = White70)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { vm.toggleShuffle() }) {
-                            Icon(Icons.Filled.Shuffle, "Shuffle", tint = if (vm.shuffleOn) glow else White70)
-                        }
-                        IconButton(onClick = { vm.prev() }, modifier = Modifier.size(56.dp)) {
-                            Icon(Icons.Filled.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(36.dp))
-                        }
-                        Box(
-                            Modifier.size(72.dp).clip(CircleShape).background(Color.White).clickable { vm.toggle() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                "Play or pause", tint = Color(0xFF111111), modifier = Modifier.size(42.dp),
-                            )
-                        }
-                        IconButton(onClick = { vm.next() }, modifier = Modifier.size(56.dp)) {
-                            Icon(Icons.Filled.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(36.dp))
-                        }
-                        IconButton(onClick = { vm.cycleRepeat() }) {
-                            Icon(
-                                if (vm.repeatState == androidx.media3.common.Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                                "Repeat",
-                                tint = if (vm.repeatState != androidx.media3.common.Player.REPEAT_MODE_OFF) glow else White70,
-                            )
-                        }
+                        GlowToggle(Icons.Filled.Shuffle, "Shuffle", vm.shuffleOn, glow) { vm.toggleShuffle() }
+                        SkipButton(Icons.Filled.SkipPrevious, "Previous", -1, 56.dp, 38.dp, Color.White) { vm.prev() }
+                        PlayPauseButton(vm.isPlaying, 76.dp, Color.White) { vm.toggle() }
+                        SkipButton(Icons.Filled.SkipNext, "Next", 1, 56.dp, 38.dp, Color.White) { vm.next() }
+                        GlowToggle(
+                            if (vm.repeatState == MediaPlayer.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                            "Repeat",
+                            vm.repeatState != MediaPlayer.REPEAT_MODE_OFF,
+                            glow,
+                        ) { vm.cycleRepeat() }
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        PlayerAction(Icons.Filled.Speaker, "Output", false, glow, Modifier.weight(1f)) { vm.openOutput() }
+                    CarvedLine(Modifier.padding(top = 6.dp))
+                    Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        PlayerAction(Icons.Filled.Speaker, "Output", showOutput, glow, Modifier.weight(1f)) { showOutput = true }
                         PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.weight(1f)) { vm.showQueue = true }
                         PlayerAction(Icons.Filled.MusicNote, "Lyrics", showLyrics, glow, Modifier.weight(1f)) { showLyrics = !showLyrics }
                     }
                 }
             }
+        }
+        AnimatedVisibility(
+            visible = showOutput,
+            enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.92f, animationSpec = tween(220)),
+            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.92f, animationSpec = tween(150)),
+        ) {
+            OutputCard(base, glow) { showOutput = false }
         }
     }
     if (vm.showQueue) QueueSheet(vm)
@@ -267,7 +304,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
 @Composable
 private fun PlayerAction(icon: ImageVector, label: String, active: Boolean, glow: Color, modifier: Modifier, onClick: () -> Unit) {
     Column(
-        modifier.clip(RoundedCornerShape(16.dp)).clickable { onClick() }.padding(vertical = 8.dp),
+        modifier.clip(RoundedCornerShape(18.dp)).clickable { onClick() }.padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, label, tint = if (active) glow else Color.White, modifier = Modifier.size(24.dp))
@@ -279,12 +316,13 @@ private fun PlayerAction(icon: ImageVector, label: String, active: Boolean, glow
 fun MiniPlayer(vm: MainVM) {
     val art by rememberArtColors(vm.nowArt)
     val tint by animateColorAsState(art?.base ?: Color(0xFF2C2C2E), tween(600), label = "mini")
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(22.dp)
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
-            .shadow(8.dp, shape)
+            .shadow(10.dp, shape)
             .clip(shape)
-            .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.95f), tint.copy(alpha = 0.80f))))
+            .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.90f), tint.copy(alpha = 0.72f))))
+            .glass(shape, strength = 0.8f)
             .clickable { vm.showNow = true }
             .pointerInput(Unit) {
                 detectVerticalDragGestures { _, dy -> if (dy < -10f) vm.showNow = true }
@@ -294,17 +332,15 @@ fun MiniPlayer(vm: MainVM) {
             Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 AsyncImage(
                     model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(PH),
+                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(PH),
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(vm.nowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                     Text(vm.nowArtist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = White70)
                 }
-                IconButton(onClick = { vm.toggle() }) {
-                    Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play or pause", tint = Color.White)
-                }
-                IconButton(onClick = { vm.next() }) { Icon(Icons.Filled.SkipNext, "Next", tint = Color.White) }
+                PlayPauseButton(vm.isPlaying, 44.dp, Color.White) { vm.toggle() }
+                SkipButton(Icons.Filled.SkipNext, "Next", 1, 44.dp, 28.dp, Color.White) { vm.next() }
             }
         }
     }
@@ -316,11 +352,12 @@ private fun LyricsPane(vm: MainVM, modifier: Modifier) {
     val synced = lines.any { it.startMs >= 0 }
     val idx = if (synced) lines.indexOfLast { it.startMs >= 0 && it.startMs <= vm.position } else -1
     val state = rememberLazyListState()
+    val shape = RoundedCornerShape(24.dp)
     LaunchedEffect(idx) {
         if (idx >= 0) state.animateScrollToItem((idx - 2).coerceAtLeast(0))
     }
     Box(
-        modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.28f)),
+        modifier.clip(shape).background(Color.Black.copy(alpha = 0.28f)).carved(shape),
         contentAlignment = Alignment.Center,
     ) {
         if (lines.isEmpty()) {
@@ -362,7 +399,7 @@ private fun QueueSheet(vm: MainVM) {
                 ) {
                     AsyncImage(
                         model = q.art, contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(PH),
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(PH),
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {

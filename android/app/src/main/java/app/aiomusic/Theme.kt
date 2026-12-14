@@ -3,8 +3,11 @@ package app.aiomusic
 import android.content.Context
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -12,6 +15,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 import coil.imageLoader
@@ -100,6 +104,14 @@ fun swatchBrush(ctx: Context, o: PaletteOption): Brush {
     return SolidColor(o.color)
 }
 
+private val GlassShapes = Shapes(
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(26.dp),
+    extraLarge = RoundedCornerShape(34.dp),
+)
+
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
     val ctx = LocalContext.current
@@ -109,9 +121,24 @@ fun AppTheme(content: @Composable () -> Unit) {
         "dark" -> true
         else -> isSystemInDarkTheme()
     }
-    val scheme = schemeFor(ctx, dark, ThemeState.palette)
-    MaterialTheme(colorScheme = scheme) {
-        Surface(Modifier.fillMaxSize(), color = scheme.background, contentColor = scheme.onBackground, content = content)
+    val raw = schemeFor(ctx, dark, ThemeState.palette)
+    val scheme = raw.copy(
+        background = Color.Transparent,
+        surface = raw.surface.copy(alpha = 0.58f),
+        surfaceVariant = raw.surfaceVariant.copy(alpha = 0.55f),
+    )
+    val tint = raw.primary
+    val wash = Brush.verticalGradient(
+        listOf(
+            tint.copy(alpha = if (dark) 0.30f else 0.22f),
+            Color.Transparent,
+            tint.copy(alpha = if (dark) 0.14f else 0.10f),
+        ),
+    )
+    MaterialTheme(colorScheme = scheme, shapes = GlassShapes) {
+        Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = scheme.onBackground) {
+            Box(Modifier.fillMaxSize().background(raw.background).background(wash)) { content() }
+        }
     }
 }
 

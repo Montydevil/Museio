@@ -42,6 +42,7 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
         exo = player
+        Output.attach(player)
         player.addListener(object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) {
                 pushWidget(p)
@@ -117,6 +118,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         scope.cancel()
+        Output.detach()
         session?.run {
             player.release()
             release()
