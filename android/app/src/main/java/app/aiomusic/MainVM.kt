@@ -12,18 +12,29 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.io.File
 
 class MainVM(app: Application) : AndroidViewModel(app) {
     val store = Store(app)
+
+    init {
+        Logs.init(File(app.filesDir, "logs"), store.verbose)
+    }
+
+    val dl = Downloads(app)
     private var jelly: Jelly? = null
 
     var signedIn by mutableStateOf(false)
     var showSettings by mutableStateOf(false)
+    var showLogs by mutableStateOf(false)
+    var showDownloads by mutableStateOf(false)
+    var offline by mutableStateOf(store.offline)
     var busy by mutableStateOf(false)
     var error by mutableStateOf("")
     var userName by mutableStateOf(store.userName)
@@ -56,6 +67,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             this@MainVM.isPlaying = isPlaying
+            Logs.v("player", if (isPlaying) "Playing" else "Paused or stopped")
         }
 
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
@@ -64,6 +76,12 @@ class MainVM(app: Application) : AndroidViewModel(app) {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             sync()
+            Logs.v("player", "Track changed (reason $reason): $nowTitle")
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Logs.e("player", "Playback error ${error.errorCodeName}: ${error.message}")
+            status = "Playback error: ${error.errorCodeName}"
         }
     }
 
@@ -75,6 +93,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         future.addListener({
             controller = future.get()
             controller?.addListener(listener)
+            Logs.i("player", "Player connected")
             sync()
         }, ContextCompat.getMainExecutor(ctx))
     }
@@ -105,12 +124,33 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     fun setOpus(v: Boolean) {
         opus = v
         store.opus = v
+        Logs.i("settings", if (v) "Streaming quality: Opus" else "Streaming quality: FLAC")
     }
 
     @JvmName("chooseKbps")
     fun setKbps(v: Int) {
         kbps = v
         store.kbps = v
+        Logs.i("settings", "Opus bitrate: $v kbps")
+    }
+
+    fun switchOffline(v: Boolean) {
+        offline = v
+        store.offline = v
+        Logs.i("settings", if (v) "Offline mode on" else "Offline mode off")
+        album = null
+        results = emptyList()
+        library = emptyList()
+        libraryDone = false
+        error = ""
+        status = ""
+        if (!v) loadHome()
+    }
+
+    fun toggleVerbose(v: Boolean) {
+        Logs.verbose = v
+        store.verbose = v
+        Logs.i("logs", if (v) "Verbose logging on" else "Verbose logging off")
     }
 
     private fun start(l: Login) {
@@ -118,6 +158,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         userName = l.userName
         signedIn = true
         showSettings = false
+        Logs.i("auth", "Signed in as ${l.userName} on ${l.server} (offline mode: $offline)")
         loadHome()
     }
 
@@ -125,6 +166,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             busy = true
             error = ""
+            Logs.i("auth", "Signing in to ${normalizeServer(server)} as ${user.trim()}")
             try {
                 val l = jellyfinLogin(server, user.trim(), pass, store.deviceId)
                 store.save(l)
@@ -132,6 +174,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Logs.e("auth", "Sign in failed: ${e.message}")
                 error = e.message ?: e.toString()
             } finally {
                 busy = false
@@ -140,12 +183,15 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun signOut() {
+        Logs.i("auth", "Signed out")
         controller?.stop()
         controller?.clearMediaItems()
         store.signOut()
         jelly = null
         signedIn = false
         showSettings = false
+        showLogs = false
+        showDownloads = false
         album = null
         recent = emptyList()
         discover = emptyList()
@@ -158,6 +204,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     private fun fail(e: Exception) {
+        Logs.e("app", "Request failed: ${e.message}")
         if (e is HttpError && e.code == 401) {
             signOut()
             error = "Session expired. Sign in again."
@@ -167,12 +214,14 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadHome() {
+        if (offline) return
         val j = jelly ?: return
         viewModelScope.launch {
             loadingHome = true
             try {
                 recent = j.recent()
                 discover = j.random()
+                Logs.i("browse", "Home loaded: ${recent.size} recent, ${discover.size} discover")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -184,6 +233,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadLibrary() {
+        if (offline) return
         val j = jelly ?: return
         if (loadingLibrary || libraryDone) return
         viewModelScope.launch {
@@ -192,6 +242,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
                 val page = j.page(library.size, 100)
                 library = library + page
                 if (page.size < 100) libraryDone = true
+                Logs.v("browse", "Library page loaded: ${page.size} albums, ${library.size} total")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -203,13 +254,20 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun search(q: String) {
-        val j = jelly ?: return
         if (q.isBlank()) return
+        if (offline) {
+            val s = q.trim().lowercase()
+            results = dl.albums.map { it.info }.filter { it.title.lowercase().contains(s) || it.artist.lowercase().contains(s) }
+            Logs.v("browse", "Offline search '$s': ${results.size} result(s)")
+            return
+        }
+        val j = jelly ?: return
         viewModelScope.launch {
             searching = true
             error = ""
             try {
                 results = j.search(q.trim())
+                Logs.v("browse", "Search '${q.trim()}': ${results.size} result(s)")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -221,16 +279,30 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun openAlbum(a: AlbumLite) {
+        status = ""
+        error = ""
+        if (offline) {
+            album = dl.asFull(a.id)
+            if (album == null) status = "This album is not downloaded"
+            Logs.v("browse", "Opened downloaded album ${a.title}")
+            return
+        }
         val j = jelly ?: return
         viewModelScope.launch {
-            status = ""
-            error = ""
             try {
                 album = j.tracks(a)
+                Logs.v("browse", "Opened album ${a.title} with ${album?.tracks?.size} tracks")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                fail(e)
+                val local = dl.asFull(a.id)
+                if (local != null && e !is HttpError) {
+                    album = local
+                    status = "Server unreachable. Showing the downloaded copy."
+                    Logs.w("browse", "Server unreachable, using downloaded copy of ${a.title}")
+                } else {
+                    fail(e)
+                }
             }
         }
     }
@@ -256,11 +328,22 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             status = "Player is not ready yet, try again"
             return
         }
-        if (a.tracks.isEmpty()) {
-            status = "This album has no tracks"
+        val playable = a.tracks.filter { dl.files.containsKey(it.id) || !offline }
+        if (playable.isEmpty()) {
+            status = if (offline) "Nothing downloaded to play" else "This album has no tracks"
             return
         }
-        val items = a.tracks.map { t ->
+        val startId = a.tracks.getOrNull(n)?.id
+        val start = playable.indexOfFirst { it.id == startId }.coerceAtLeast(0)
+        var localCount = 0
+        val items = playable.map { t ->
+            val local = dl.fileFor(t.id)
+            val uri = if (local != null) {
+                localCount++
+                Uri.fromFile(local).toString()
+            } else {
+                j.streamUrl(t.id, opus, kbps)
+            }
             val md = MediaMetadata.Builder()
                 .setTitle(t.title)
                 .setArtist(t.artist)
@@ -270,15 +353,51 @@ class MainVM(app: Application) : AndroidViewModel(app) {
                 .build()
             MediaItem.Builder()
                 .setMediaId(t.id)
-                .setUri(j.streamUrl(t.id, opus, kbps))
+                .setUri(uri)
                 .setMediaMetadata(md)
                 .build()
         }
+        Logs.i("player", "Playing ${a.info.title}: ${items.size} track(s), $localCount from downloads, shuffle=$shuffle")
         c.shuffleModeEnabled = shuffle
-        c.setMediaItems(items, n, 0L)
+        c.setMediaItems(items, start, 0L)
         c.prepare()
         c.play()
         status = ""
+    }
+
+    fun downloadAlbum() {
+        val a = album ?: return
+        runDownload(a, a.tracks)
+    }
+
+    fun downloadTrack(t: TrackInfo) {
+        val a = album ?: return
+        runDownload(a, listOf(t))
+    }
+
+    private fun runDownload(a: AlbumFull, list: List<TrackInfo>) {
+        if (offline) {
+            status = "Turn off offline mode to download"
+            return
+        }
+        val j = jelly ?: return
+        viewModelScope.launch {
+            status = ""
+            try {
+                dl.download(j, a, list)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                status = e.message ?: "Download failed"
+            }
+        }
+    }
+
+    fun removeAlbumDownload(id: String) {
+        viewModelScope.launch {
+            dl.removeAlbum(id)
+            if (offline && album?.info?.id == id) album = null
+        }
     }
 
     init {

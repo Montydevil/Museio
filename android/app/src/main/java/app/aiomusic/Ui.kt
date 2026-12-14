@@ -18,6 +18,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -38,6 +41,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -77,15 +83,21 @@ fun fmt(ms: Long?): String {
     return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
 }
 
+fun fmtSize(b: Long): String = when {
+    b >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.1f GB", b / 1e9)
+    b >= 1_000_000L -> String.format(java.util.Locale.US, "%.0f MB", b / 1e6)
+    else -> "${b / 1000} KB"
+}
+
 @Composable
 fun AppRoot(vm: MainVM) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        if (!vm.signedIn) {
-            LoginScreen(vm)
-        } else if (vm.showSettings) {
-            SettingsScreen(vm)
-        } else {
-            MainScaffold(vm)
+        when {
+            !vm.signedIn -> LoginScreen(vm)
+            vm.showLogs -> LogsScreen(vm)
+            vm.showDownloads -> DownloadsScreen(vm)
+            vm.showSettings -> SettingsScreen(vm)
+            else -> MainScaffold(vm)
         }
     }
 }
@@ -157,6 +169,19 @@ fun QualityRow(title: String, sub: String, selected: Boolean, onClick: () -> Uni
 }
 
 @Composable
+fun NavRow(title: String, sub: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 17.sp)
+            Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
 fun SettingsScreen(vm: MainVM) {
     BackHandler { vm.showSettings = false }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
@@ -168,6 +193,23 @@ fun SettingsScreen(vm: MainVM) {
         Text("Account", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Text("${vm.userName} on ${vm.store.server}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = { vm.signOut() }) { Text("Sign out", color = MaterialTheme.colorScheme.error) }
+        Spacer(Modifier.height(20.dp))
+        Text("Offline", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Offline mode", fontSize = 17.sp)
+                Text(
+                    "Uses no network. Only downloaded music is shown and played.",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = vm.offline, onCheckedChange = { vm.switchOffline(it) },
+                colors = SwitchDefaults.colors(checkedTrackColor = Accent),
+            )
+        }
+        val dlSize = remember(vm.dl.albums) { fmtSize(vm.dl.sizeBytes()) }
+        NavRow("Downloads", "${vm.dl.albums.size} album(s), $dlSize") { vm.showDownloads = true }
         Spacer(Modifier.height(20.dp))
         Text("Streaming quality", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         QualityRow("Lossless (FLAC)", "Original quality. This is the default.", !vm.opus) { vm.setOpus(false) }
@@ -192,8 +234,114 @@ fun SettingsScreen(vm: MainVM) {
             }
             Text("kbps", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.height(12.dp))
-        Text("Changes apply to the next album or track you start.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(4.dp))
+        Text("Streaming changes apply to the next album or track you start.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(20.dp))
+        Text("Diagnostics", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        NavRow("Logs", "Alpha build. View, copy and clear logs.") { vm.showLogs = true }
+    }
+}
+
+@Composable
+fun LogsScreen(vm: MainVM) {
+    BackHandler { vm.showLogs = false }
+    val clip = LocalClipboardManager.current
+    val list = Logs.lines.toList().asReversed()
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { vm.showLogs = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Accent) }
+            Text("Logs", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(
+            "Alpha build. ${list.size} entries this session.",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 12.dp),
+        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Verbose logging", fontSize = 17.sp)
+                Text(
+                    "Adds request URLs, timings and player details. Passwords and keys are never logged.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = Logs.verbose, onCheckedChange = { vm.toggleVerbose(it) },
+                colors = SwitchDefaults.colors(checkedTrackColor = Accent),
+            )
+        }
+        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { clip.setText(AnnotatedString(Logs.text())) }) { Text("Copy") }
+            OutlinedButton(onClick = { Logs.clear() }) { Text("Clear") }
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+            items(list) { l ->
+                val c = when (l.level) {
+                    "ERROR" -> MaterialTheme.colorScheme.error
+                    "WARN" -> Color(0xFFFFB300)
+                    "DEBUG" -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+                Text(
+                    "${l.time}  ${l.tag}: ${l.msg}",
+                    fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = c,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DownloadsScreen(vm: MainVM) {
+    BackHandler { vm.showDownloads = false }
+    val size = remember(vm.dl.albums) { fmtSize(vm.dl.sizeBytes()) }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { vm.showDownloads = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Accent) }
+            Text("Downloads", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(
+            "${vm.dl.albums.size} album(s), $size",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
+        )
+        if (vm.dl.albums.isEmpty()) {
+            Text(
+                "Nothing downloaded yet. Open an album and tap Download.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp),
+            )
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(vm.dl.albums) { d ->
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        vm.showDownloads = false
+                        vm.showSettings = false
+                        vm.openAlbum(d.info)
+                    }.padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AsyncImage(
+                        model = d.info.cover, contentDescription = null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(d.info.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${d.info.artist} - ${d.tracks.size} track(s)",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { vm.removeAlbumDownload(d.info.id) }) {
+                        Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -262,7 +410,7 @@ fun AlbumRow(a: AlbumLite, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                listOf(a.artist, a.year).filter { it.isNotBlank() }.joinToString(" · "),
+                listOf(a.artist, a.year).filter { it.isNotBlank() }.joinToString(" - "),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -272,13 +420,22 @@ fun AlbumRow(a: AlbumLite, onClick: () -> Unit) {
 
 @Composable
 fun HomeScreen(vm: MainVM) {
-    val sections = listOf("Recently Added" to vm.recent, "Discover" to vm.discover).filter { it.second.isNotEmpty() }
+    val sections = if (vm.offline) {
+        listOf("Downloaded" to vm.dl.albums.map { it.info }).filter { it.second.isNotEmpty() }
+    } else {
+        listOf("Recently Added" to vm.recent, "Discover" to vm.discover).filter { it.second.isNotEmpty() }
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { Text("Listen Now", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
+        if (vm.offline) {
+            item { Text("Offline mode. Showing downloads only.", color = Accent, modifier = Modifier.padding(horizontal = 16.dp)) }
+        }
         if (sections.isEmpty()) {
             item {
                 Text(
-                    if (vm.loadingHome) "Loading..." else "No albums found. Check that your Jellyfin music library has finished scanning.",
+                    if (vm.offline) "Nothing downloaded yet. Turn off offline mode, open an album and tap Download."
+                    else if (vm.loadingHome) "Loading..."
+                    else "No albums found. Check that your Jellyfin music library has finished scanning.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
                 )
                 if (vm.error.isNotEmpty()) Text(vm.error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
@@ -300,7 +457,7 @@ fun SearchScreen(vm: MainVM) {
         Text("Search", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp))
         OutlinedTextField(
             value = q, onValueChange = { q = it },
-            placeholder = { Text("Albums, artists") },
+            placeholder = { Text(if (vm.offline) "Search downloads" else "Albums, artists") },
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
@@ -318,7 +475,8 @@ fun SearchScreen(vm: MainVM) {
 
 @Composable
 fun LibraryScreen(vm: MainVM) {
-    LaunchedEffect(Unit) { if (vm.library.isEmpty()) vm.loadLibrary() }
+    LaunchedEffect(vm.offline) { if (!vm.offline && vm.library.isEmpty()) vm.loadLibrary() }
+    val list = if (vm.offline) vm.dl.albums.map { it.info } else vm.library
     LazyColumn(Modifier.fillMaxSize()) {
         item { Text("Library", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
         item {
@@ -331,11 +489,23 @@ fun LibraryScreen(vm: MainVM) {
                 Text("Settings", fontSize = 18.sp)
             }
             HorizontalDivider()
-            Text("Albums", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp))
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.showDownloads = true }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Download, null, tint = Accent)
+                Spacer(Modifier.width(14.dp))
+                Text("Downloads", fontSize = 18.sp)
+            }
+            HorizontalDivider()
+            Text(
+                if (vm.offline) "Downloaded albums" else "Albums",
+                fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp),
+            )
         }
-        items(vm.library) { AlbumRow(it) { vm.openAlbum(it) } }
+        items(list) { AlbumRow(it) { vm.openAlbum(it) } }
         item {
-            if (!vm.libraryDone) {
+            if (!vm.offline && !vm.libraryDone) {
                 TextButton(onClick = { vm.loadLibrary() }, modifier = Modifier.padding(8.dp)) {
                     Text(if (vm.loadingLibrary) "Loading..." else "Load more", color = Accent)
                 }
@@ -359,8 +529,26 @@ fun PillButton(label: String, icon: ImageVector, onClick: () -> Unit) {
 }
 
 @Composable
+fun WideButton(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = Accent),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.width(312.dp).height(46.dp),
+    ) {
+        Icon(icon, null)
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
 fun AlbumScreen(vm: MainVM, a: AlbumFull) {
     val info = a.info
+    val have = a.tracks.count { vm.dl.files.containsKey(it.id) }
+    val working = a.tracks.any { vm.dl.progress.containsKey(it.id) }
+    val all = a.tracks.isNotEmpty() && have == a.tracks.size
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -380,6 +568,14 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                     PillButton("Play", Icons.Filled.PlayArrow) { vm.playAlbum(false) }
                     PillButton("Shuffle", Icons.Filled.Shuffle) { vm.playAlbum(true) }
                 }
+                Spacer(Modifier.height(10.dp))
+                if (working) {
+                    WideButton("Downloading...", Icons.Filled.Download, false) { }
+                } else if (all || (vm.offline && have > 0)) {
+                    WideButton("Remove download", Icons.Filled.Delete, true) { vm.removeAlbumDownload(info.id) }
+                } else if (!vm.offline) {
+                    WideButton(if (have > 0) "Download remaining" else "Download", Icons.Filled.Download, true) { vm.downloadAlbum() }
+                }
                 if (vm.status.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     Text(vm.status, fontSize = 13.sp, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -388,10 +584,23 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
         }
         itemsIndexed(a.tracks) { i, t ->
             val on = vm.nowId == t.id
-            Row(Modifier.fillMaxWidth().clickable { vm.play(i) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val prog = vm.dl.progress[t.id]
+            val has = vm.dl.files.containsKey(t.id)
+            Row(Modifier.fillMaxWidth().clickable { vm.play(i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${t.number}", modifier = Modifier.width(32.dp), color = if (on) Accent else MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(t.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) Accent else MaterialTheme.colorScheme.onSurface)
                 Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    if (prog != null) {
+                        CircularProgressIndicator(progress = prog, modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
+                    } else if (has) {
+                        Icon(Icons.Filled.DownloadDone, null, tint = Accent, modifier = Modifier.size(20.dp))
+                    } else if (!vm.offline) {
+                        IconButton(onClick = { vm.downloadTrack(t) }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Filled.Download, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
             }
             HorizontalDivider(Modifier.padding(start = 48.dp))
         }
