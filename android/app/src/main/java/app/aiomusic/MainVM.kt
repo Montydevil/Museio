@@ -31,6 +31,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
 
     val dl = Downloads(app)
     private var jelly: Jelly? = null
+    private var pendingAlbumId: String? = null
 
     val appVersion: String = Updater.installed(app)
     var update by mutableStateOf<UpdateInfo?>(null)
@@ -109,6 +110,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             controller?.addListener(listener)
             Logs.i("player", "Player connected")
             sync()
+            tryPending()
         }, ContextCompat.getMainExecutor(ctx))
     }
 
@@ -133,6 +135,43 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     fun toggle() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNextMediaItem() }
     fun prev() { controller?.let { if (it.currentPosition > 3000) it.seekTo(0) else it.seekToPreviousMediaItem() } }
+
+    fun playFromWidget(id: String) {
+        pendingAlbumId = id
+        tryPending()
+    }
+
+    private fun tryPending() {
+        val id = pendingAlbumId ?: return
+        val j = jelly ?: return
+        if (controller == null) return
+        pendingAlbumId = null
+        val r = WidgetData.recents(getApplication<Application>()).firstOrNull { it.id == id } ?: return
+        val cover = j.originalUrl(id).replace("/Download?", "/Images/Primary?maxHeight=640&quality=90&")
+        val lite = AlbumLite(r.id, r.title, r.artist, "", cover)
+        Logs.i("widget", "Playing ${r.title} from the widget")
+        viewModelScope.launch {
+            try {
+                val full = if (offline) dl.asFull(id) else j.tracks(lite)
+                if (full == null) {
+                    status = "This album is not downloaded"
+                    return@launch
+                }
+                album = full
+                queue(full, 0, false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val local = dl.asFull(id)
+                if (local != null) {
+                    album = local
+                    queue(local, 0, false)
+                } else {
+                    fail(e)
+                }
+            }
+        }
+    }
 
     fun checkUpdate(manual: Boolean) {
         if (offline) {
@@ -256,6 +295,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         showSettings = false
         Logs.i("auth", "Signed in as ${l.userName} on ${l.server} (offline mode: $offline)")
         loadHome()
+        tryPending()
     }
 
     fun signIn(server: String, user: String, pass: String) {
@@ -459,6 +499,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         c.prepare()
         c.play()
         status = ""
+        viewModelScope.launch { WidgetData.record(getApplication<Application>(), a.info) }
     }
 
     fun downloadAlbum() {

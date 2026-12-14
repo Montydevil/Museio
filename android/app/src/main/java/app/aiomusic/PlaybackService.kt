@@ -1,18 +1,28 @@
 package app.aiomusic
 
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var lastArt = "\u0000"
 
     override fun onCreate() {
         super.onCreate()
@@ -20,15 +30,47 @@ class PlaybackService : MediaSessionService() {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(30000)
+        val sources = DefaultDataSource.Factory(this, http)
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(sources))
             .setAudioAttributes(
                 AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).setUsage(C.USAGE_MEDIA).build(),
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
             .build()
+        player.addListener(object : Player.Listener {
+            override fun onEvents(p: Player, events: Player.Events) {
+                pushWidget(p)
+            }
+        })
         session = MediaSession.Builder(this, player).build()
+    }
+
+    private fun pushWidget(p: Player) {
+        val md = p.mediaMetadata
+        val title = md.title?.toString().orEmpty()
+        val artist = md.artist?.toString().orEmpty()
+        val art = md.artworkUri?.toString().orEmpty()
+        val playing = p.isPlaying
+        val ctx = applicationContext
+        scope.launch {
+            var color = WidgetData.color(ctx)
+            if (art != lastArt) {
+                lastArt = art
+                val bmp = if (art.isEmpty()) null else ArtLoader.load(art, 200)
+                val f = WidgetData.artFile(ctx)
+                if (bmp != null) {
+                    f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    color = ArtLoader.tint(bmp)
+                } else {
+                    f.delete()
+                    color = ArtLoader.DEFAULT_TINT
+                }
+            }
+            WidgetData.saveNow(ctx, title, artist, playing, color)
+            MuseioWidget.render(ctx)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -39,6 +81,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         session?.run {
             player.release()
             release()
