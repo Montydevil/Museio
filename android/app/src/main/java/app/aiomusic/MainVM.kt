@@ -25,6 +25,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
 
     init {
         Logs.init(File(app.filesDir, "logs"), store.verbose)
+        Lyrics.init(app)
     }
 
     val dl = Downloads(app)
@@ -61,6 +62,10 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     var duration by mutableStateOf(0L)
     var showNow by mutableStateOf(false)
     val hasNow: Boolean get() = nowTitle.isNotEmpty()
+
+    var lyrics by mutableStateOf<List<LyricLine>>(emptyList())
+    var lyricsLoading by mutableStateOf(false)
+    private var lyricsId = ""
 
     private var controller: MediaController? = null
 
@@ -119,6 +124,35 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     fun toggle() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNextMediaItem() }
     fun prev() { controller?.let { if (it.currentPosition > 3000) it.seekTo(0) else it.seekToPreviousMediaItem() } }
+
+    fun loadLyrics() {
+        val id = nowId
+        if (id.isEmpty() || id == lyricsId) return
+        lyricsId = id
+        lyrics = emptyList()
+        val cached = Lyrics.cached(id)
+        if (cached != null) {
+            lyrics = cached
+            Logs.v("lyrics", "Using saved lyrics for $nowTitle (${cached.size} lines)")
+            return
+        }
+        if (offline) return
+        val j = jelly ?: return
+        viewModelScope.launch {
+            lyricsLoading = true
+            try {
+                val l = Lyrics.fetch(Lyrics.urlFrom(j.originalUrl(id), id))
+                if (lyricsId == id) lyrics = l
+                Logs.v("lyrics", "Lyrics for $nowTitle: ${l.size} lines")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w("lyrics", "Could not load lyrics: ${e.message}")
+            } finally {
+                lyricsLoading = false
+            }
+        }
+    }
 
     @JvmName("chooseOpus")
     fun setOpus(v: Boolean) {
@@ -390,12 +424,25 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 status = e.message ?: "Download failed"
             }
+            for (t in list) {
+                if (dl.files.containsKey(t.id) && Lyrics.cached(t.id) == null) {
+                    try {
+                        Lyrics.save(t.id, Lyrics.urlFrom(j.originalUrl(t.id), t.id))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Logs.w("lyrics", "Lyrics not saved for ${t.title}: ${e.message}")
+                    }
+                }
+            }
         }
     }
 
     fun removeAlbumDownload(id: String) {
         viewModelScope.launch {
+            val ids = dl.asFull(id)?.tracks?.map { it.id }.orEmpty()
             dl.removeAlbum(id)
+            ids.forEach { Lyrics.delete(it) }
             if (offline && album?.info?.id == id) album = null
         }
     }

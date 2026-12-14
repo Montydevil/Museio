@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -549,6 +550,15 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
     val have = a.tracks.count { vm.dl.files.containsKey(it.id) }
     val working = a.tracks.any { vm.dl.progress.containsKey(it.id) }
     val all = a.tracks.isNotEmpty() && have == a.tracks.size
+    var q by remember { mutableStateOf("") }
+    var applied by remember { mutableStateOf("") }
+    LaunchedEffect(q) {
+        delay(300)
+        applied = q.trim()
+    }
+    val shown = a.tracks.withIndex().filter {
+        applied.isEmpty() || it.value.title.contains(applied, ignoreCase = true) || it.value.artist.contains(applied, ignoreCase = true)
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -582,7 +592,24 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                 }
             }
         }
-        itemsIndexed(a.tracks) { i, t ->
+        if (a.tracks.size > 1) {
+            item {
+                OutlinedTextField(
+                    value = q, onValueChange = { q = it },
+                    placeholder = { Text("Search in album") },
+                    leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+        if (shown.isEmpty()) {
+            item { Text("No tracks match.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+        }
+        items(shown) { iv ->
+            val i = iv.index
+            val t = iv.value
             val on = vm.nowId == t.id
             val prog = vm.dl.progress[t.id]
             val has = vm.dl.files.containsKey(t.id)
@@ -627,6 +654,39 @@ fun MiniPlayer(vm: MainVM) {
 }
 
 @Composable
+fun LyricsPane(vm: MainVM, modifier: Modifier) {
+    val lines = vm.lyrics
+    val synced = lines.any { it.startMs >= 0 }
+    val idx = if (synced) lines.indexOfLast { it.startMs >= 0 && it.startMs <= vm.position } else -1
+    val state = rememberLazyListState()
+    LaunchedEffect(idx) {
+        if (idx >= 0) state.animateScrollToItem((idx - 2).coerceAtLeast(0))
+    }
+    Box(
+        modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (lines.isEmpty()) {
+            Text(
+                if (vm.lyricsLoading) "Loading lyrics..." else "No lyrics for this track",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(16.dp)) {
+                itemsIndexed(lines) { i, l ->
+                    Text(
+                        l.text.ifBlank { "..." },
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                        color = if (!synced || i == idx) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun NowPlaying(vm: MainVM) {
     LaunchedEffect(Unit) {
         while (true) {
@@ -634,20 +694,31 @@ fun NowPlaying(vm: MainVM) {
             delay(500)
         }
     }
+    LaunchedEffect(vm.nowId) { vm.loadLyrics() }
+    var showLyrics by remember { mutableStateOf(false) }
     var drag by remember { mutableStateOf<Float?>(null) }
     val dur = maxOf(vm.duration, 1L).toFloat()
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        IconButton(onClick = { vm.showNow = false }, modifier = Modifier.align(Alignment.Start)) {
-            Icon(Icons.Filled.KeyboardArrowDown, null, modifier = Modifier.size(32.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { vm.showNow = false }) {
+                Icon(Icons.Filled.KeyboardArrowDown, null, modifier = Modifier.size(32.dp))
+            }
+            TextButton(onClick = { showLyrics = !showLyrics }) {
+                Text(if (showLyrics) "Artwork" else "Lyrics", color = Accent, fontWeight = FontWeight.SemiBold)
+            }
         }
         Spacer(Modifier.height(12.dp))
-        AsyncImage(
-            model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().aspectRatio(1f).shadow(16.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).background(Placeholder),
-        )
+        if (showLyrics) {
+            LyricsPane(vm, Modifier.fillMaxWidth().aspectRatio(1f))
+        } else {
+            AsyncImage(
+                model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().aspectRatio(1f).shadow(16.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).background(Placeholder),
+            )
+        }
         Spacer(Modifier.height(24.dp))
         Text(vm.nowTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, textAlign = TextAlign.Center)
         Text(vm.nowArtist, fontSize = 18.sp, color = Accent, maxLines = 1)
