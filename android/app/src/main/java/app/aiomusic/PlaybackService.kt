@@ -65,6 +65,18 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, player).build()
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val p = exo
+        when (intent?.action) {
+            ACTION_PLAY_PAUSE -> if (p != null) {
+                if (p.isPlaying) p.pause() else p.play()
+            }
+            ACTION_NEXT -> p?.seekToNextMediaItem()
+            ACTION_PREV -> p?.seekToPreviousMediaItem()
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
     private fun note(item: MediaItem, listened: Boolean) {
         val md = item.mediaMetadata
         Taste.record(applicationContext, item.mediaId, md.title?.toString().orEmpty(), md.artist?.toString().orEmpty(), listened)
@@ -112,5 +124,11 @@ class PlaybackService : MediaSessionService() {
         session = null
         exo = null
         super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_PLAY_PAUSE = "app.museio.widget.PLAY_PAUSE"
+        const val ACTION_NEXT = "app.museio.widget.NEXT"
+        const val ACTION_PREV = "app.museio.widget.PREV"
     }
 }

@@ -16,14 +16,9 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -142,38 +137,7 @@ class MuseioWidget : AppWidgetProvider() {
         render(context)
     }
 
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        val a = intent.action ?: return
-        if (a == ACTION_PLAY_PAUSE || a == ACTION_NEXT || a == ACTION_PREV) control(context, a, goAsync())
-    }
-
-    private fun control(ctx: Context, action: String, pending: PendingResult) {
-        val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
-        val f = MediaController.Builder(ctx, token).buildAsync()
-        f.addListener({
-            try {
-                val c = f.get()
-                when (action) {
-                    ACTION_PLAY_PAUSE -> if (c.isPlaying) c.pause() else c.play()
-                    ACTION_NEXT -> c.seekToNextMediaItem()
-                    ACTION_PREV -> c.seekToPreviousMediaItem()
-                }
-            } catch (e: Exception) {
-                Logs.w("widget", "Control failed: ${e.message}")
-            }
-            Handler(Looper.getMainLooper()).postDelayed({
-                MediaController.releaseFuture(f)
-                pending.finish()
-            }, 1500)
-        }, ContextCompat.getMainExecutor(ctx))
-    }
-
     companion object {
-        const val ACTION_PLAY_PAUSE = "app.museio.widget.PLAY_PAUSE"
-        const val ACTION_NEXT = "app.museio.widget.NEXT"
-        const val ACTION_PREV = "app.museio.widget.PREV"
-
         fun render(ctx: Context) {
             val app = ctx.applicationContext
             CoroutineScope(Dispatchers.IO).launch {
@@ -195,9 +159,9 @@ class MuseioWidget : AppWidgetProvider() {
             }
         }
 
-        private fun bc(ctx: Context, action: String, code: Int): PendingIntent {
-            val i = Intent(ctx, MuseioWidget::class.java).setAction(action)
-            return PendingIntent.getBroadcast(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        private fun control(ctx: Context, action: String, code: Int): PendingIntent {
+            val i = Intent(ctx, PlaybackService::class.java).setAction(action)
+            return PendingIntent.getService(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
 
         private fun open(ctx: Context, albumId: String?, code: Int): PendingIntent {
@@ -230,9 +194,9 @@ class MuseioWidget : AppWidgetProvider() {
                 rv.setTextViewText(R.id.wartist, if (title.isEmpty()) "Nothing playing" else artist)
                 if (art != null) rv.setImageViewBitmap(R.id.wart, art) else rv.setImageViewResource(R.id.wart, R.mipmap.ic_launcher)
                 rv.setImageViewResource(R.id.wplay, if (playing) R.drawable.ic_w_pause else R.drawable.ic_w_play)
-                rv.setOnClickPendingIntent(R.id.wplay, bc(ctx, ACTION_PLAY_PAUSE, 1))
-                rv.setOnClickPendingIntent(R.id.wnext, bc(ctx, ACTION_NEXT, 2))
-                rv.setOnClickPendingIntent(R.id.wprev, bc(ctx, ACTION_PREV, 3))
+                rv.setOnClickPendingIntent(R.id.wplay, control(ctx, PlaybackService.ACTION_PLAY_PAUSE, 1))
+                rv.setOnClickPendingIntent(R.id.wnext, control(ctx, PlaybackService.ACTION_NEXT, 2))
+                rv.setOnClickPendingIntent(R.id.wprev, control(ctx, PlaybackService.ACTION_PREV, 3))
                 rv.setOnClickPendingIntent(R.id.wroot, open(ctx, null, 4))
                 if (layout == R.layout.widget_full) {
                     val slots = listOf(R.id.wr0, R.id.wr1, R.id.wr2, R.id.wr3)
