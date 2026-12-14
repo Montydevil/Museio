@@ -2,6 +2,8 @@ package app.aiomusic
 
 import android.content.Intent
 import android.graphics.Bitmap
+import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.SessionAvailabilityListener
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -13,6 +15,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.android.gms.cast.framework.CastContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,8 +26,30 @@ import kotlinx.coroutines.launch
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var exo: ExoPlayer? = null
+    private var cast: CastPlayer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastArt = "\u0000"
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(p: Player, events: Player.Events) {
+            pushWidget(p)
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            val item = oldPosition.mediaItem ?: return
+            if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex) return
+            val listened = when (reason) {
+                Player.DISCONTINUITY_REASON_AUTO_TRANSITION -> true
+                Player.DISCONTINUITY_REASON_SKIP, Player.DISCONTINUITY_REASON_SEEK -> oldPosition.positionMs >= 30_000L
+                else -> return
+            }
+            note(item, listened)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) session?.player?.currentMediaItem?.let { note(it, true) }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -43,31 +68,60 @@ class PlaybackService : MediaSessionService() {
             .build()
         exo = player
         Output.attach(player)
-        player.addListener(object : Player.Listener {
-            override fun onEvents(p: Player, events: Player.Events) {
-                pushWidget(p)
-            }
-
-            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-                val item = oldPosition.mediaItem ?: return
-                if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex) return
-                val listened = when (reason) {
-                    Player.DISCONTINUITY_REASON_AUTO_TRANSITION -> true
-                    Player.DISCONTINUITY_REASON_SKIP, Player.DISCONTINUITY_REASON_SEEK -> oldPosition.positionMs >= 30_000L
-                    else -> return
-                }
-                note(item, listened)
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) exo?.currentMediaItem?.let { note(it, true) }
-            }
-        })
+        player.addListener(listener)
         session = MediaSession.Builder(this, player).build()
+        initCast()
+    }
+
+    private fun initCast() {
+        try {
+            val cc = CastContext.getSharedInstance(applicationContext)
+            val cp = CastPlayer(cc)
+            cp.addListener(listener)
+            cp.setSessionAvailabilityListener(object : SessionAvailabilityListener {
+                override fun onCastSessionAvailable() {
+                    swapTo(cp)
+                }
+
+                override fun onCastSessionUnavailable() {
+                    exo?.let { swapTo(it) }
+                }
+            })
+            cast = cp
+        } catch (e: Exception) {
+            Logs.w("cast", "Cast player not started: ${e.message}")
+        }
+    }
+
+    private fun castItem(item: MediaItem): MediaItem {
+        val url = item.localConfiguration?.uri?.toString().orEmpty()
+        val mime = if (url.contains("AudioCodec=opus")) "audio/ogg" else "audio/flac"
+        return item.buildUpon().setMimeType(mime).build()
+    }
+
+    private fun swapTo(to: Player) {
+        val s = session ?: return
+        val from = s.player
+        if (from === to) return
+        val items = (0 until from.mediaItemCount).map { from.getMediaItemAt(it) }
+        val index = from.currentMediaItemIndex.coerceAtLeast(0)
+        val pos = from.currentPosition
+        val play = from.playWhenReady
+        from.pause()
+        if (items.isNotEmpty()) {
+            val list = if (to === cast) items.map { castItem(it) } else items
+            to.setMediaItems(list, index, pos)
+            to.playWhenReady = play
+            to.prepare()
+        }
+        from.stop()
+        from.clearMediaItems()
+        s.player = to
+        Logs.i("cast", if (to === cast) "Playing on a Cast device" else "Playing on this phone")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val p = exo
+        val p = session?.player
         when (intent?.action) {
             ACTION_PLAY_PAUSE -> if (p != null) {
                 if (p.isPlaying) p.pause() else p.play()
@@ -119,12 +173,13 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         scope.cancel()
         Output.detach()
-        session?.run {
-            player.release()
-            release()
-        }
+        cast?.setSessionAvailabilityListener(null)
+        session?.release()
         session = null
+        exo?.release()
+        cast?.release()
         exo = null
+        cast = null
         super.onDestroy()
     }
 

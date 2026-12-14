@@ -5,7 +5,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -50,20 +52,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,11 +84,30 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 private val PH = Color(0xFF8E8E93)
 private val White70 = Color.White.copy(alpha = 0.7f)
 
 private fun clearOf(progress: Float): Float = ((1f - progress) * 2f).coerceIn(0f, 1f)
+
+private fun GraphicsLayerScope.blurBy(r: Float) {
+    if (Build.VERSION.SDK_INT >= 31 && r > 0.5f) renderEffect = BlurEffect(r, r, TileMode.Clamp)
+}
+
+private fun Modifier.shrinkLayout(minScale: Float, t: () -> Float): Modifier = this.layout { m, c ->
+    val p = m.measure(c)
+    val s = 1f - (1f - minScale) * t()
+    val h = (p.height * s).roundToInt()
+    layout(p.width, h) {
+        p.placeWithLayer(0, h - p.height) {
+            scaleX = s
+            scaleY = s
+            transformOrigin = TransformOrigin(0.5f, 1f)
+        }
+    }
+}
 
 private class DockShape(
     val t: Float,
@@ -180,6 +207,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
     val dur = maxOf(vm.duration, 1L).toFloat()
     val slabShape = remember { RoundedCornerShape(32.dp) }
     val artShape = remember { RoundedCornerShape(24.dp) }
+    val lyricsT by animateFloatAsState(if (showLyrics) 1f else 0f, tween(560, easing = FastOutSlowInEasing), label = "lyricsT")
     BackHandler(enabled = showOutput) { showOutput = false }
 
     Box(Modifier.fillMaxSize().background(base)) {
@@ -228,58 +256,81 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                     }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
                         val side = minOf(maxWidth, maxHeight)
-                        Box(Modifier.size(side)) {
-                            if (showLyrics) {
-                                LyricsPane(vm, Modifier.fillMaxSize())
-                            } else {
-                                AsyncImage(
-                                    model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().clip(artShape).background(PH).carved(artShape),
-                                )
-                            }
+                        Box(
+                            Modifier.size(side).graphicsLayer {
+                                val t = lyricsT
+                                alpha = 1f - t
+                                val s = 1f + 0.10f * t
+                                scaleX = s
+                                scaleY = s
+                                blurBy(60f * t)
+                            },
+                        ) {
+                            AsyncImage(
+                                model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(artShape).background(PH).carved(artShape),
+                            )
                         }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(vm.nowTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(vm.nowArtist, fontSize = 16.sp, color = glow, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = { vm.toggleFavorite() }) {
-                            Icon(
-                                if (vm.nowFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                "Favourite",
-                                tint = if (vm.nowFav) glow else Color.White,
+                        if (lyricsT > 0.001f) {
+                            LyricsPane(
+                                vm, glow,
+                                Modifier.fillMaxSize().graphicsLayer {
+                                    val t = lyricsT
+                                    alpha = t
+                                    val s = 0.96f + 0.04f * t
+                                    scaleX = s
+                                    scaleY = s
+                                    blurBy(60f * (1f - t))
+                                },
                             )
                         }
                     }
-                    Slider(
-                        value = (drag ?: vm.position.toFloat()).coerceIn(0f, dur),
-                        onValueChange = { drag = it },
-                        onValueChangeFinished = {
-                            drag?.let { vm.seek(it.toLong()) }
-                            drag = null
-                        },
-                        valueRange = 0f..dur,
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White, activeTrackColor = glow,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-                        ),
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(fmt(drag?.toLong() ?: vm.position), fontSize = 12.sp, color = White70)
-                        Text(fmt(vm.duration), fontSize = 12.sp, color = White70)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        GlowToggle(Icons.Filled.Shuffle, "Shuffle", vm.shuffleOn, glow) { vm.toggleShuffle() }
-                        SkipButton(Icons.Filled.SkipPrevious, "Previous", -1, 56.dp, 38.dp, Color.White) { vm.prev() }
-                        PlayPauseButton(vm.isPlaying, 76.dp, Color.White) { vm.toggle() }
-                        SkipButton(Icons.Filled.SkipNext, "Next", 1, 56.dp, 38.dp, Color.White) { vm.next() }
-                        GlowToggle(
-                            if (vm.repeatState == MediaPlayer.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                            "Repeat",
-                            vm.repeatState != MediaPlayer.REPEAT_MODE_OFF,
-                            glow,
-                        ) { vm.cycleRepeat() }
+                    Column(
+                        Modifier.fillMaxWidth().shrinkLayout(0.8f) { lyricsT },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(vm.nowTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(vm.nowArtist, fontSize = 16.sp, color = glow, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { vm.toggleFavorite() }) {
+                                Icon(
+                                    if (vm.nowFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    "Favourite",
+                                    tint = if (vm.nowFav) glow else Color.White,
+                                )
+                            }
+                        }
+                        Slider(
+                            value = (drag ?: vm.position.toFloat()).coerceIn(0f, dur),
+                            onValueChange = { drag = it },
+                            onValueChangeFinished = {
+                                drag?.let { vm.seek(it.toLong()) }
+                                drag = null
+                            },
+                            valueRange = 0f..dur,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White, activeTrackColor = glow,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                            ),
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(fmt(drag?.toLong() ?: vm.position), fontSize = 12.sp, color = White70)
+                            Text(fmt(vm.duration), fontSize = 12.sp, color = White70)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                            GlowToggle(Icons.Filled.Shuffle, "Shuffle", vm.shuffleOn, glow) { vm.toggleShuffle() }
+                            SkipButton(Icons.Filled.SkipPrevious, "Previous", -1, 56.dp, 38.dp, Color.White) { vm.prev() }
+                            PlayPauseButton(vm.isPlaying, 76.dp, Color.White) { vm.toggle() }
+                            SkipButton(Icons.Filled.SkipNext, "Next", 1, 56.dp, 38.dp, Color.White) { vm.next() }
+                            GlowToggle(
+                                if (vm.repeatState == MediaPlayer.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                                "Repeat",
+                                vm.repeatState != MediaPlayer.REPEAT_MODE_OFF,
+                                glow,
+                            ) { vm.cycleRepeat() }
+                        }
                     }
                     CarvedLine(Modifier.padding(top = 6.dp))
                     Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -347,30 +398,59 @@ fun MiniPlayer(vm: MainVM) {
 }
 
 @Composable
-private fun LyricsPane(vm: MainVM, modifier: Modifier) {
+private fun LyricRow(text: String, dist: Int, live: Boolean, glow: Color) {
+    val lit = !live || dist == 0
+    val alpha by animateFloatAsState(
+        if (lit) 1f else (0.55f - 0.09f * (dist - 1)).coerceIn(0.18f, 0.55f),
+        tween(380), label = "lyricAlpha",
+    )
+    val blur by animateFloatAsState(
+        if (lit) 0f else min(3f + 2.5f * (dist - 1), 14f),
+        tween(380), label = "lyricBlur",
+    )
+    val scale by animateFloatAsState(if (live && lit) 1.05f else 1f, tween(380), label = "lyricScale")
+    Text(
+        text.ifBlank { "\u266A" },
+        fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start,
+        color = Color.White,
+        style = TextStyle(shadow = if (live && lit) Shadow(glow.copy(alpha = 0.85f), Offset.Zero, 28f) else null),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp).graphicsLayer {
+            this.alpha = alpha
+            scaleX = scale
+            scaleY = scale
+            transformOrigin = TransformOrigin(0f, 0.5f)
+            blurBy(blur)
+        },
+    )
+}
+
+@Composable
+private fun LyricsPane(vm: MainVM, glow: Color, modifier: Modifier) {
     val lines = vm.lyrics
     val synced = lines.any { it.startMs >= 0 }
     val idx = if (synced) lines.indexOfLast { it.startMs >= 0 && it.startMs <= vm.position } else -1
     val state = rememberLazyListState()
     val shape = RoundedCornerShape(24.dp)
-    LaunchedEffect(idx) {
-        if (idx >= 0) state.animateScrollToItem((idx - 2).coerceAtLeast(0))
-    }
-    Box(
+    BoxWithConstraints(
         modifier.clip(shape).background(Color.Black.copy(alpha = 0.28f)).carved(shape),
         contentAlignment = Alignment.Center,
     ) {
+        val half = maxHeight / 2
+        LaunchedEffect(idx, lines.size) {
+            if (idx >= 0) state.animateScrollToItem(idx)
+        }
         if (lines.isEmpty()) {
             Text(if (vm.lyricsLoading) "Loading lyrics..." else "No lyrics for this track", color = White70)
         } else {
-            LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(18.dp)) {
+            LazyColumn(
+                Modifier.fillMaxSize(), state = state,
+                contentPadding = PaddingValues(
+                    start = 22.dp, end = 22.dp,
+                    top = (half - 30.dp).coerceAtLeast(0.dp), bottom = half,
+                ),
+            ) {
                 itemsIndexed(lines) { i, l ->
-                    Text(
-                        l.text.ifBlank { "..." },
-                        fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start,
-                        color = if (!synced || i == idx) Color.White else Color.White.copy(alpha = 0.45f),
-                        modifier = Modifier.padding(vertical = 6.dp),
-                    )
+                    LyricRow(l.text, if (synced) kotlin.math.abs(i - idx) else 0, synced && idx >= 0, glow)
                 }
             }
         }
@@ -385,30 +465,45 @@ private fun QueueSheet(vm: MainVM) {
     LaunchedEffect(vm.queue.size) {
         if (vm.queue.isNotEmpty()) state.scrollToItem(vm.queueIndex.coerceIn(0, vm.queue.size - 1))
     }
-    ModalBottomSheet(onDismissRequest = { vm.showQueue = false }) {
-        Text("Queue", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-        if (vm.queue.isEmpty()) {
-            Text("Nothing in the queue", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
-        }
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), state = state) {
-            itemsIndexed(vm.queue) { i, q ->
-                val on = i == vm.queueIndex
-                Row(
-                    Modifier.fillMaxWidth().clickable { vm.jumpTo(i) }.padding(horizontal = 24.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AsyncImage(
-                        model = q.art, contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(PH),
+    ModalBottomSheet(
+        onDismissRequest = { vm.showQueue = false },
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = null,
+    ) {
+        AppBackdrop(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)),
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(q.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
-                        Text(q.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("Queue", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+                if (vm.queue.isEmpty()) {
+                    Text("Nothing in the queue", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
+                }
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), state = state) {
+                    itemsIndexed(vm.queue) { i, q ->
+                        val on = i == vm.queueIndex
+                        Row(
+                            Modifier.fillMaxWidth().clickable { vm.jumpTo(i) }.padding(horizontal = 24.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AsyncImage(
+                                model = q.art, contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(PH),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(q.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
+                                Text(q.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
+                Spacer(Modifier.height(24.dp))
             }
         }
-        Spacer(Modifier.height(24.dp))
     }
 }

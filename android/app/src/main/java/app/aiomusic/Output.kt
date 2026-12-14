@@ -13,9 +13,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -39,9 +43,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.mediarouter.media.MediaRouteSelector
+import androidx.mediarouter.media.MediaRouter
 import androidx.media3.exoplayer.ExoPlayer
+import com.google.android.gms.cast.framework.CastContext
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+
+object Cast {
+    fun context(ctx: Context): CastContext? = try {
+        CastContext.getSharedInstance(ctx.applicationContext)
+    } catch (e: Exception) {
+        Logs.w("cast", "Cast is not available: ${e.message}")
+        null
+    }
+
+    fun selector(ctx: Context): MediaRouteSelector? = context(ctx)?.mergedSelector
+}
 
 object Output {
     private var exo: ExoPlayer? = null
@@ -141,6 +159,29 @@ object Output {
 }
 
 @Composable
+private fun OutRow(icon: ImageVector, label: String, on: Boolean, glow: Color, onClick: () -> Unit) {
+    val rowShape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            .clip(rowShape)
+            .background(if (on) glow.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.07f))
+            .then(if (on) Modifier.border(1.5.dp, glow, rowShape) else Modifier)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = if (on) glow else Color.White, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(
+            label, color = Color.White, fontSize = 16.sp,
+            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        if (on) Icon(Icons.Filled.Check, "Selected", tint = glow, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
 fun OutputCard(base: Color, glow: Color, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val am = remember { ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -163,19 +204,47 @@ fun OutputCard(base: Color, glow: Color, onDismiss: () -> Unit) {
         delay(400)
         devices = Output.devices(ctx)
     }
-    val max = remember { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+
+    val router = remember { MediaRouter.getInstance(ctx) }
+    val selector = remember { Cast.selector(ctx) }
+    var routes by remember { mutableStateOf<List<MediaRouter.RouteInfo>>(emptyList()) }
+    var routeSel by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(selector) {
+        val sel = selector
+        if (sel == null) {
+            onDispose { }
+        } else {
+            fun refresh() {
+                routes = router.routes.filter { !it.isDefaultOrBluetooth && it.isEnabled && it.matchesSelector(sel) }
+                routeSel = router.selectedRoute.id
+            }
+            val cb = object : MediaRouter.Callback() {
+                override fun onRouteAdded(router: MediaRouter, route: MediaRouter.RouteInfo) = refresh()
+                override fun onRouteRemoved(router: MediaRouter, route: MediaRouter.RouteInfo) = refresh()
+                override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) = refresh()
+                override fun onRouteSelected(router: MediaRouter, route: MediaRouter.RouteInfo, reason: Int) = refresh()
+                override fun onRouteUnselected(router: MediaRouter, route: MediaRouter.RouteInfo, reason: Int) = refresh()
+            }
+            router.addCallback(sel, cb, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+            refresh()
+            onDispose { router.removeCallback(cb) }
+        }
+    }
+    val castRoute = routes.firstOrNull { it.id == routeSel }
+
+    val phoneMax = remember { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    val max = castRoute?.volumeMax?.coerceAtLeast(1) ?: phoneMax
     var vol by remember { mutableFloatStateOf(am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()) }
     var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(dragging) {
+    LaunchedEffect(dragging, castRoute?.id) {
         while (!dragging) {
-            vol = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+            vol = castRoute?.volume?.toFloat() ?: am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
             delay(300)
         }
     }
     val sel = Output.selected(ctx, devices)
-    val selName = devices.firstOrNull { it.id == sel }?.let { Output.label(it) }
+    val selName = castRoute?.name ?: devices.firstOrNull { it.id == sel }?.let { Output.label(it) }
     val shape = RoundedCornerShape(28.dp)
-    val rowShape = RoundedCornerShape(18.dp)
     val none = remember { MutableInteractionSource() }
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))
@@ -184,6 +253,7 @@ fun OutputCard(base: Color, glow: Color, onDismiss: () -> Unit) {
     ) {
         Column(
             Modifier.padding(24.dp).fillMaxWidth()
+                .heightIn(max = 620.dp)
                 .clip(shape)
                 .background(base.copy(alpha = 0.86f))
                 .glass(shape)
@@ -192,28 +262,36 @@ fun OutputCard(base: Color, glow: Color, onDismiss: () -> Unit) {
         ) {
             Text("Output", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Spacer(Modifier.height(10.dp))
-            if (devices.isEmpty()) {
-                Text("No outputs found", color = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 12.dp))
-            }
-            devices.forEach { d ->
-                val on = d.id == sel
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                        .clip(rowShape)
-                        .background(if (on) glow.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.07f))
-                        .then(if (on) Modifier.border(1.5.dp, glow, rowShape) else Modifier)
-                        .clickable { Output.select(d) }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Output.icon(d), null, tint = if (on) glow else Color.White, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        Output.label(d), color = Color.White, fontSize = 16.sp,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                    )
-                    if (on) Icon(Icons.Filled.Check, "Selected", tint = glow, modifier = Modifier.size(22.dp))
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                if (devices.isEmpty()) {
+                    Text("No outputs found", color = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 12.dp))
+                }
+                devices.forEach { d ->
+                    OutRow(Output.icon(d), Output.label(d), d.id == sel && castRoute == null, glow) {
+                        if (castRoute != null) router.selectRoute(router.defaultRoute)
+                        Output.select(d)
+                    }
+                }
+                if (selector != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Cast devices", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
+                    if (routes.isEmpty()) {
+                        Text(
+                            "Looking for Cast devices on this network...",
+                            color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp,
+                            modifier = Modifier.padding(vertical = 10.dp),
+                        )
+                    }
+                    routes.forEach { r ->
+                        val on = r.id == routeSel
+                        OutRow(if (on) Icons.Filled.CastConnected else Icons.Filled.Cast, r.name, on, glow) {
+                            Logs.i("cast", "Selecting ${r.name}")
+                            router.selectRoute(r)
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Cast is not available on this device", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -230,10 +308,14 @@ fun OutputCard(base: Color, glow: Color, onDismiss: () -> Unit) {
                     onValueChange = {
                         dragging = true
                         vol = it
-                        try {
-                            am.setStreamVolume(AudioManager.STREAM_MUSIC, it.roundToInt(), 0)
-                        } catch (e: SecurityException) {
-                            Logs.w("output", "Could not change the volume: ${e.message}")
+                        if (castRoute != null) {
+                            castRoute.requestSetVolume(it.roundToInt())
+                        } else {
+                            try {
+                                am.setStreamVolume(AudioManager.STREAM_MUSIC, it.roundToInt(), 0)
+                            } catch (e: SecurityException) {
+                                Logs.w("output", "Could not change the volume: ${e.message}")
+                            }
                         }
                     },
                     onValueChangeFinished = { dragging = false },
