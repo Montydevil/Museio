@@ -1,0 +1,399 @@
+package app.aiomusic
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+
+val Accent = Color(0xFFFA2D48)
+private val Placeholder = Color(0xFF8E8E93)
+
+@Composable
+fun AppTheme(content: @Composable () -> Unit) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val scheme = if (dark) {
+        darkColorScheme(
+            primary = Accent, background = Color.Black, surface = Color(0xFF1C1C1E),
+            onBackground = Color.White, onSurface = Color.White,
+            surfaceVariant = Color(0xFF2C2C2E), onSurfaceVariant = Color(0xFF9A9AA0),
+        )
+    } else {
+        lightColorScheme(
+            primary = Accent, background = Color.White, surface = Color.White,
+            onBackground = Color.Black, onSurface = Color.Black,
+            surfaceVariant = Color(0xFFF2F2F7), onSurfaceVariant = Color(0xFF6D6D72),
+        )
+    }
+    MaterialTheme(colorScheme = scheme, content = content)
+}
+
+fun fmt(ms: Long?): String {
+    if (ms == null || ms <= 0) return ""
+    val s = ms / 1000
+    return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
+}
+
+@Composable
+fun AppRoot(vm: MainVM) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (!vm.configured || vm.showSettings) SetupScreen(vm) else MainScaffold(vm)
+    }
+}
+
+@Composable
+fun SetupScreen(vm: MainVM) {
+    var server by remember { mutableStateOf(vm.store.server) }
+    var json by remember { mutableStateOf("") }
+    BackHandler(enabled = vm.configured) { vm.showSettings = false }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+    ) {
+        Spacer(Modifier.height(32.dp))
+        Text("AIOMusic", fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        Text(
+            if (vm.configured) "Settings" else "Connect to your server",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(20.dp))
+        OutlinedTextField(
+            value = server, onValueChange = { server = it },
+            label = { Text("Server address") },
+            placeholder = { Text("http://192.168.1.10:30377") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = json, onValueChange = { json = it },
+            label = { Text("JSON from the addon page (or a manifest URL)") },
+            minLines = 6, maxLines = 12,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = { vm.connect(server, json) },
+            enabled = !vm.busy && json.isNotBlank(),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+        ) { Text(if (vm.busy) "Connecting..." else "Connect", fontWeight = FontWeight.SemiBold) }
+        if (vm.error.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(vm.error, color = MaterialTheme.colorScheme.error)
+        }
+        if (vm.configured) {
+            Spacer(Modifier.height(16.dp))
+            Row {
+                TextButton(onClick = { vm.showSettings = false }) { Text("Back", color = Accent) }
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { vm.disconnect() }) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
+            }
+        }
+    }
+}
+
+@Composable
+fun MainScaffold(vm: MainVM) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    BackHandler(enabled = vm.showNow) { vm.showNow = false }
+    BackHandler(enabled = !vm.showNow && vm.album != null) { vm.album = null }
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                Column {
+                    if (vm.hasNow) MiniPlayer(vm)
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        val colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = Color.Transparent,
+                        )
+                        NavigationBarItem(tab == 0, { tab = 0; vm.album = null }, { Icon(Icons.Filled.Home, null) }, label = { Text("Listen Now") }, colors = colors)
+                        NavigationBarItem(tab == 1, { tab = 1; vm.album = null }, { Icon(Icons.Filled.Search, null) }, label = { Text("Search") }, colors = colors)
+                        NavigationBarItem(tab == 2, { tab = 2; vm.album = null }, { Icon(Icons.Filled.LibraryMusic, null) }, label = { Text("Library") }, colors = colors)
+                    }
+                }
+            },
+        ) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) {
+                val a = vm.album
+                if (a != null) {
+                    AlbumScreen(vm, a)
+                } else when (tab) {
+                    0 -> HomeScreen(vm)
+                    1 -> SearchScreen(vm)
+                    else -> LibraryScreen(vm)
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = vm.showNow,
+            enter = slideInVertically { it },
+            exit = slideOutVertically { it },
+        ) { NowPlaying(vm) }
+    }
+}
+
+@Composable
+fun AlbumCard(a: AlbumLite, onClick: () -> Unit) {
+    Column(Modifier.width(160.dp).clickable { onClick() }) {
+        AsyncImage(
+            model = a.cover, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(160.dp).clip(RoundedCornerShape(8.dp)).background(Placeholder),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+        Text(a.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun AlbumRow(a: AlbumLite, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AsyncImage(
+            model = a.cover, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOf(a.artist, a.year).filter { it.isNotBlank() }.joinToString(" · "),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+fun HomeScreen(vm: MainVM) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item { Text("Listen Now", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
+        if (vm.home.isEmpty()) {
+            item {
+                Text(
+                    if (vm.loadingHome) "Loading..." else "Nothing to show here. Try Search.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+        items(vm.home) { (title, list) ->
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 8.dp))
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(list) { AlbumCard(it) { vm.openAlbum(it.id) } }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchScreen(vm: MainVM) {
+    var q by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.fillMaxSize()) {
+        Text("Search", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp))
+        OutlinedTextField(
+            value = q, onValueChange = { q = it },
+            placeholder = { Text("Albums, artists") },
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { vm.search(q) }),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        )
+        if (vm.searching) Text("Searching...", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (vm.error.isNotEmpty()) Text(vm.error, modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(vm.results) { AlbumRow(it) { vm.openAlbum(it.id) } }
+        }
+    }
+}
+
+@Composable
+fun LibraryScreen(vm: MainVM) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { Text("Library", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
+        item {
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.showSettings = true }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Settings, null, tint = Accent)
+                Spacer(Modifier.width(14.dp))
+                Text("Server settings", fontSize = 18.sp)
+            }
+            HorizontalDivider()
+            Text("Recently Played", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp))
+            if (vm.recents.isEmpty()) {
+                Text("Albums you open appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+            }
+        }
+        items(vm.recents) { AlbumRow(it) { vm.openAlbum(it.id) } }
+    }
+}
+
+@Composable
+fun PillButton(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = Accent),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.width(150.dp).height(46.dp),
+    ) {
+        Icon(icon, null)
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun AlbumScreen(vm: MainVM, a: AlbumFull) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth()) {
+                    IconButton(onClick = { vm.album = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Accent) }
+                }
+                AsyncImage(
+                    model = a.cover, contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(260.dp).shadow(12.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(Placeholder),
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(a.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text(a.artist, fontSize = 20.sp, color = Accent, textAlign = TextAlign.Center)
+                if (a.year.isNotBlank()) Text(a.year, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton("Play", Icons.Filled.PlayArrow) { vm.playAlbum(false) }
+                    PillButton("Shuffle", Icons.Filled.Shuffle) { vm.playAlbum(true) }
+                }
+                if (vm.status.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(vm.status, fontSize = 13.sp, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        itemsIndexed(a.tracks) { i, t ->
+            val on = vm.nowId == "${a.id}#$i"
+            Row(Modifier.fillMaxWidth().clickable { vm.play(i) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${i + 1}", modifier = Modifier.width(32.dp), color = if (on) Accent else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) Accent else MaterialTheme.colorScheme.onSurface)
+                Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            }
+            HorizontalDivider(Modifier.padding(start = 48.dp))
+        }
+    }
+}
+
+@Composable
+fun MiniPlayer(vm: MainVM) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth().clickable { vm.showNow = true }) {
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(
+                model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(vm.nowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                Text(vm.nowArtist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = { vm.toggle() }) { Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, null) }
+            IconButton(onClick = { vm.next() }) { Icon(Icons.Filled.SkipNext, null) }
+        }
+    }
+}
+
+@Composable
+fun NowPlaying(vm: MainVM) {
+    LaunchedEffect(Unit) {
+        while (true) {
+            vm.tick()
+            delay(500)
+        }
+    }
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val dur = maxOf(vm.duration, 1L).toFloat()
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        IconButton(onClick = { vm.showNow = false }, modifier = Modifier.align(Alignment.Start)) {
+            Icon(Icons.Filled.KeyboardArrowDown, null, modifier = Modifier.size(32.dp))
+        }
+        Spacer(Modifier.height(12.dp))
+        AsyncImage(
+            model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f).shadow(16.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).background(Placeholder),
+        )
+        Spacer(Modifier.height(24.dp))
+        Text(vm.nowTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, textAlign = TextAlign.Center)
+        Text(vm.nowArtist, fontSize = 18.sp, color = Accent, maxLines = 1)
+        Spacer(Modifier.height(16.dp))
+        Slider(
+            value = (drag ?: vm.position.toFloat()).coerceIn(0f, dur),
+            onValueChange = { drag = it },
+            onValueChangeFinished = {
+                drag?.let { vm.seek(it.toLong()) }
+                drag = null
+            },
+            valueRange = 0f..dur,
+            colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(fmt(drag?.toLong() ?: vm.position), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(fmt(vm.duration), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { vm.prev() }, modifier = Modifier.size(64.dp)) { Icon(Icons.Filled.SkipPrevious, null, modifier = Modifier.size(40.dp)) }
+            IconButton(onClick = { vm.toggle() }, modifier = Modifier.size(80.dp)) {
+                Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, modifier = Modifier.size(60.dp))
+            }
+            IconButton(onClick = { vm.next() }, modifier = Modifier.size(64.dp)) { Icon(Icons.Filled.SkipNext, null, modifier = Modifier.size(40.dp)) }
+        }
+    }
+}
