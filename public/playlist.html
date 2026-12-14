@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>AIOMusic Playlists</title>
+<style>
+:root{--bg:#0e0f13;--card:#1a1c23;--fg:#eceef3;--mut:#8a8fa0;--acc:#4f8cff;--ok:#3ecf8e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;padding-bottom:130px}
+header{padding:1rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;position:sticky;top:0;background:var(--bg);z-index:5;border-bottom:1px solid #23262f}
+header h1{font-size:1.1rem;margin:0 .5rem 0 0}a{color:var(--acc)}
+input{flex:1;min-width:200px;padding:.6rem .8rem;border-radius:8px;border:1px solid #2c303b;background:var(--card);color:var(--fg)}
+button{padding:.55rem .9rem;border-radius:8px;border:0;background:var(--acc);color:#fff;cursor:pointer}button.sec{background:#2c303b}
+main{padding:1rem;max-width:1000px;margin:auto}.mut{color:var(--mut);font-size:.8rem}
+.row{display:flex;gap:.6rem;align-items:center;padding:.5rem .6rem;background:var(--card);border-radius:8px;margin:.35rem 0}
+.row .g{flex:1;min-width:0;overflow-wrap:anywhere}.badge{background:var(--ok);color:#06210f;border-radius:5px;padding:.05rem .4rem;font-size:.7rem}
+.trk{cursor:pointer}.trk:hover{background:#22252e}.trk.on{outline:2px solid var(--acc)}
+#player{position:fixed;left:0;right:0;bottom:0;background:#14161c;border-top:1px solid #23262f;padding:.6rem 1rem}
+#now{font-size:.85rem}#status{padding:.5rem 1rem;font-size:.85rem;color:var(--mut)}
+</style></head><body>
+<header><h1>AIOMusic</h1><a href='player.html'>Albums</a><input id='link' placeholder='Paste a Spotify playlist link'><button id='imp'>Import</button></header>
+<div id='status'></div>
+<main><div id='saved'></div><div id='view'></div></main>
+<div id='player'><div id='now' class='mut'>Nothing playing</div><div id='note' class='mut'></div>
+<div style='display:flex;gap:.5rem;align-items:center'><button class='sec' id='prev'>Prev</button><audio id='audio' controls style='flex:1'></audio><button class='sec' id='next'>Next</button></div></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const nrm=s=>String(s||'').toLowerCase().replace(/['’`]/g,'').replace(/&/g,' and ').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const KEY='aiomusic_playlists';
+const lib={get:()=>{try{return JSON.parse(localStorage.getItem(KEY)||'[]')}catch{return[]}},set:v=>localStorage.setItem(KEY,JSON.stringify(v))};
+let base='',pl=null,albums={},cur=-1,playToken=0,matchRun=0;
+const status=t=>{$('#status').textContent=t};
+const note=t=>{$('#note').textContent=t};
+async function j(url){
+  const r=await fetch(url);const t=await r.text();let d;try{d=JSON.parse(t)}catch{d=t}
+  if(!r.ok)throw new Error((d&&d.message)||('HTTP '+r.status));
+  return d;
+}
+function save(){lib.set([pl,...lib.get().filter(p=>p.id!==pl.id)].slice(0,30))}
+function renderSaved(){
+  const all=lib.get();
+  $('#saved').innerHTML=all.length?'<div class=mut>Saved playlists</div>'+all.map((p,i)=>`<div class='row trk' data-p='${i}'><div class='g'>${esc(p.name)}<div class='mut'>${p.tracks.length} tracks</div></div></div>`).join(''):'';
+  document.querySelectorAll('[data-p]').forEach(r=>r.onclick=()=>{pl=lib.get()[Number(r.dataset.p)];show()});
+}
+function rowHtml(i){
+  const t=pl.tracks[i],m=t.m;
+  const b=m?(m.albumId?'<span class=badge>found</span>':'<span class=badge style=background:#c0392b>no match</span>'):'<span class=mut>matching...</span>';
+  return `<div class='g'>${i+1}. ${esc(t.title)}<div class='mut'>${esc(t.artist)}${m&&m.albumTitle?' · '+esc(m.albumTitle):''}</div></div>${b}<button>Play</button>`;
+}
+function updateRow(i){const r=document.querySelectorAll('[data-i]')[i];if(r)r.innerHTML=rowHtml(i)}
+function mark(){document.querySelectorAll('[data-i]').forEach((r,k)=>r.classList.toggle('on',k===cur))}
+function show(){
+  cur=-1;
+  $('#view').innerHTML=`<h2>${esc(pl.name)}</h2><div class=mut>${pl.tracks.length} tracks${pl.maybeTruncated?' (Spotify shares only the first 100 tracks of a link, so a longer playlist may be cut off)':''}</div><div style='margin:.6rem 0'><button id=playall>Play all</button> <button class=sec id=retry>Retry unmatched</button></div>`+pl.tracks.map((t,i)=>`<div class='row trk' data-i='${i}'>${rowHtml(i)}</div>`).join('');
+  $('#playall').onclick=()=>play(0);
+  $('#retry').onclick=()=>{pl.tracks.forEach(t=>{if(!t.m||!t.m.albumId)t.m=null});show()};
+  document.querySelectorAll('[data-i]').forEach(r=>r.onclick=()=>play(Number(r.dataset.i)));
+  matchAll();
+}
+async function matchAll(){
+  const p=pl,run=++matchRun;
+  const todo=p.tracks.map((t,i)=>i).filter(i=>!p.tracks[i].m);
+  let k=0;
+  const worker=async()=>{
+    while(k<todo.length&&run===matchRun){
+      const i=todo[k++],t=p.tracks[i];
+      try{t.m=await j(base+'/spotify/match?artist='+encodeURIComponent(t.artist)+'&title='+encodeURIComponent(t.title)+'&ms='+(t.durationMs||''))}catch(e){t.m={albumId:null}}
+      if(pl===p)updateRow(i);
+      await sleep(250);
+    }
+  };
+  if(todo.length)await Promise.all([worker(),worker()]);
+  if(run!==matchRun)return;
+  save();
+  status('Matched '+p.tracks.filter(t=>t.m&&t.m.albumId).length+' of '+p.tracks.length+' tracks on Deezer');
+}
+async function doImport(){
+  const link=$('#link').value.trim();if(!link)return;
+  status('Importing...');
+  try{
+    const d=await j(base+'/spotify/playlist?url='+encodeURIComponent(link));
+    pl={id:d.id,name:d.name,cover:d.cover,maybeTruncated:d.maybeTruncated,tracks:d.tracks.map(t=>({...t,m:null}))};
+    save();renderSaved();show();status('Imported '+pl.tracks.length+' tracks, matching...');
+  }catch(e){status('Import failed: '+e.message)}
+}
+const mainArtist=a=>nrm(String(a.artist||'').split(/,|&| feat[.]?| ft[.]?| x /i)[0]);
+function fileCore(c,name){
+  let s=' '+nrm(name.replace(/[.](flac|mp3|m4a|aac|ogg|opus|wav)$/i,''))+' ';
+  const a=mainArtist(c.album);if(a)s=s.split(' '+a+' ').join(' ');
+  return s.trim();
+}
+function matches(c,fname,title){
+  const nt=nrm(title);if(!nt)return false;
+  const tok=fileCore(c,fname).split(' ');
+  return [0,1,2].some(k=>tok.slice(0,k).every(x=>/^[0-9]{1,3}$/.test(x))&&tok.slice(k).join(' ')===nt);
+}
+async function ensureAlbum(id){
+  if(albums[id])return albums[id];
+  const album=(await j(base+'/meta/album/'+encodeURIComponent(id))).meta;album.id=id;
+  return albums[id]={album,streams:null,files:[],map:[],tried:new Set()};
+}
+function buildMap(c){
+  const used=new Set();
+  c.map=c.album.tracks.map(t=>{const i=c.files.findIndex((f,k)=>!used.has(k)&&matches(c,f.name,t.title));if(i>=0)used.add(i);return i});
+}
+async function applyJob(c,job){
+  let jb=job;
+  for(let k=0;k<40;k++){
+    c.files=[...jb.tracks].sort((a,b)=>(a.trackNumber||999)-(b.trackNumber||999)||a.name.localeCompare(b.name,undefined,{numeric:true}));
+    buildMap(c);
+    if(jb.finished)return;
+    note((jb.status||'working')+' '+Math.round((jb.progress||0)*100)+'%');
+    await sleep(3000);jb=await j(jb.jobUrl);
+  }
+}
+async function autoSource(c,n,token){
+  if(!c.streams)c.streams=(await j(base+'/stream/album/'+encodeURIComponent(c.album.id))).streams;
+  const a=mainArtist(c.album);
+  const ok=s=>!a||(' '+nrm(s.description)+' ').includes(' '+a+' ');
+  const cand=c.streams.map((s,i)=>i).filter(i=>ok(c.streams[i])&&!c.tried.has(i)).slice(0,5);
+  for(const i of cand){
+    if(token!==playToken)return false;
+    c.tried.add(i);
+    try{
+      note('Trying '+c.streams[i].description);
+      await applyJob(c,await j(c.streams[i].resolveUrl));
+      if(c.map[n]>=0)return true;
+    }catch(e){note('Skipping source: '+e.message)}
+  }
+  return false;
+}
+function step(d){const n=cur+d;if(pl&&n>=0&&n<pl.tracks.length)play(n)}
+async function play(i){
+  if(!pl||!pl.tracks[i])return;
+  const t=pl.tracks[i],token=++playToken;cur=i;mark();
+  if(!t.m||!t.m.albumId){note('No Deezer match for "'+t.title+'", skipping');setTimeout(()=>{if(token===playToken)step(1)},800);return}
+  try{
+    const c=await ensureAlbum(t.m.albumId);
+    const want=nrm(t.m.trackTitle);
+    let n=c.album.tracks.findIndex(x=>nrm(x.title)===want);
+    if(n<0)n=c.album.tracks.findIndex(x=>nrm(x.title).includes(want));
+    if(n<0){note('Track not found on its album, skipping');if(token===playToken)step(1);return}
+    if(!(c.map[n]>=0)){
+      note('Finding a source...');
+      if(!(await autoSource(c,n,token))){if(token===playToken){note('No source had "'+t.title+'", skipping');step(1)}return}
+    }
+    if(token!==playToken)return;
+    const a=$('#audio');a.src=c.files[c.map[n]].url;a.play().catch(e=>note('Play error: '+e));
+    $('#now').textContent=t.artist+' - '+t.title;note('');
+  }catch(e){note('Error: '+e.message)}
+}
+$('#audio').onended=()=>step(1);
+$('#next').onclick=()=>step(1);$('#prev').onclick=()=>step(-1);
+$('#imp').onclick=doImport;
+$('#link').addEventListener('keydown',e=>{if(e.key==='Enter')doImport()});
+const u=localStorage.getItem('aiomusic_manifest');
+if(!u)status('Open the Albums page first and load your manifest URL.');
+else{base=u.replace(/[/]manifest[.]json.*$/,'').replace(/[/]$/,'');renderSaved()}
+</script></body></html>
