@@ -15,7 +15,7 @@ main{padding:1rem;max-width:1000px;margin:auto}.mut{color:var(--mut);font-size:.
 #player{position:fixed;left:0;right:0;bottom:0;background:#14161c;border-top:1px solid #23262f;padding:.6rem 1rem}
 #now{font-size:.85rem}#status{padding:.5rem 1rem;font-size:.85rem;color:var(--mut)}
 </style></head><body>
-<header><h1>AIOMusic</h1><a href='player.html'>Albums</a><input id='link' placeholder='Paste a Spotify playlist link'><button id='imp'>Import</button></header>
+<header><h1>AIOMusic</h1><a href='player.html'>Albums</a><input id='link' placeholder='Paste a Spotify playlist link (first 100 tracks)'><button id='imp'>Import link</button><button class='sec' id='fileb'>Import CSV/TXT file</button><input type='file' id='file' accept='.csv,.txt,text/csv,text/plain' style='display:none'></header>
 <div id='status'></div>
 <main><div id='saved'></div><div id='view'></div></main>
 <div id='player'><div id='now' class='mut'>Nothing playing</div><div id='note' class='mut'></div>
@@ -26,8 +26,8 @@ const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt
 const nrm=s=>String(s||'').toLowerCase().replace(/['’`]/g,'').replace(/&/g,' and ').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const KEY='aiomusic_playlists';
-const lib={get:()=>{try{return JSON.parse(localStorage.getItem(KEY)||'[]')}catch{return[]}},set:v=>localStorage.setItem(KEY,JSON.stringify(v))};
-let base='',pl=null,albums={},cur=-1,playToken=0,matchRun=0;
+const lib={get:()=>{try{return JSON.parse(localStorage.getItem(KEY)||'[]')}catch{return[]}},set:v=>{try{localStorage.setItem(KEY,JSON.stringify(v))}catch(e){status('Could not save in this browser: '+e.message)}}};
+let base='',pl=null,albums={},cur=-1,playToken=0,matchRun=0,rowEls=[];
 const status=t=>{$('#status').textContent=t};
 const note=t=>{$('#note').textContent=t};
 async function j(url){
@@ -35,10 +35,10 @@ async function j(url){
   if(!r.ok)throw new Error((d&&d.message)||('HTTP '+r.status));
   return d;
 }
-function save(){lib.set([pl,...lib.get().filter(p=>p.id!==pl.id)].slice(0,30))}
+function save(p=pl){if(p)lib.set([p,...lib.get().filter(x=>x.id!==p.id)].slice(0,10))}
 function renderSaved(){
   const all=lib.get();
-  $('#saved').innerHTML=all.length?'<div class=mut>Saved playlists</div>'+all.map((p,i)=>`<div class='row trk' data-p='${i}'><div class='g'>${esc(p.name)}<div class='mut'>${p.tracks.length} tracks</div></div></div>`).join(''):'';
+  $('#saved').innerHTML=all.length?'<div class=mut>Saved playlists</div>'+all.map((p,i)=>`<div class='row trk' data-p='${i}'><div class='g'>${esc(p.name)}<div class='mut'>${p.tracks.length} tracks, ${p.tracks.filter(t=>t.m&&t.m.albumId).length} matched</div></div></div>`).join(''):'';
   document.querySelectorAll('[data-p]').forEach(r=>r.onclick=()=>{pl=lib.get()[Number(r.dataset.p)];show()});
 }
 function rowHtml(i){
@@ -46,31 +46,37 @@ function rowHtml(i){
   const b=m?(m.albumId?'<span class=badge>found</span>':'<span class=badge style=background:#c0392b>no match</span>'):'<span class=mut>matching...</span>';
   return `<div class='g'>${i+1}. ${esc(t.title)}<div class='mut'>${esc(t.artist)}${m&&m.albumTitle?' · '+esc(m.albumTitle):''}</div></div>${b}<button>Play</button>`;
 }
-function updateRow(i){const r=document.querySelectorAll('[data-i]')[i];if(r)r.innerHTML=rowHtml(i)}
-function mark(){document.querySelectorAll('[data-i]').forEach((r,k)=>r.classList.toggle('on',k===cur))}
+function updateRow(i){const r=rowEls[i];if(r)r.innerHTML=rowHtml(i)}
+function mark(){rowEls.forEach((r,k)=>r.classList.toggle('on',k===cur))}
 function show(){
   cur=-1;
   $('#view').innerHTML=`<h2>${esc(pl.name)}</h2><div class=mut>${pl.tracks.length} tracks${pl.maybeTruncated?' (Spotify shares only the first 100 tracks of a link, so a longer playlist may be cut off)':''}</div><div style='margin:.6rem 0'><button id=playall>Play all</button> <button class=sec id=retry>Retry unmatched</button></div>`+pl.tracks.map((t,i)=>`<div class='row trk' data-i='${i}'>${rowHtml(i)}</div>`).join('');
+  rowEls=[...document.querySelectorAll('[data-i]')];
   $('#playall').onclick=()=>play(0);
   $('#retry').onclick=()=>{pl.tracks.forEach(t=>{if(!t.m||!t.m.albumId)t.m=null});show()};
-  document.querySelectorAll('[data-i]').forEach(r=>r.onclick=()=>play(Number(r.dataset.i)));
+  rowEls.forEach(r=>r.onclick=()=>play(Number(r.dataset.i)));
   matchAll();
 }
 async function matchAll(){
   const p=pl,run=++matchRun;
   const todo=p.tracks.map((t,i)=>i).filter(i=>!p.tracks[i].m);
-  let k=0;
+  let k=0,done=0;
   const worker=async()=>{
     while(k<todo.length&&run===matchRun){
       const i=todo[k++],t=p.tracks[i];
-      try{t.m=await j(base+'/spotify/match?artist='+encodeURIComponent(t.artist)+'&title='+encodeURIComponent(t.title)+'&ms='+(t.durationMs||''))}catch(e){t.m={albumId:null}}
-      if(pl===p)updateRow(i);
-      await sleep(250);
+      for(let a=0;a<2;a++){
+        try{t.m=await j(base+'/spotify/match?artist='+encodeURIComponent(t.artist)+'&title='+encodeURIComponent(t.title)+'&ms='+(t.durationMs||''));break}
+        catch(e){t.m={albumId:null};if(/quota|limit/i.test(e.message)&&a===0){await sleep(5000);continue}break}
+      }
+      done++;
+      if(pl===p){updateRow(i);if(done%10===0)status('Matching '+done+' of '+todo.length+'... (you can close this page and resume later from Saved playlists)')}
+      if(done%25===0)save(p);
+      await sleep(400);
     }
   };
   if(todo.length)await Promise.all([worker(),worker()]);
   if(run!==matchRun)return;
-  save();
+  save(p);renderSaved();
   status('Matched '+p.tracks.filter(t=>t.m&&t.m.albumId).length+' of '+p.tracks.length+' tracks on Deezer');
 }
 async function doImport(){
@@ -81,6 +87,41 @@ async function doImport(){
     pl={id:d.id,name:d.name,cover:d.cover,maybeTruncated:d.maybeTruncated,tracks:d.tracks.map(t=>({...t,m:null}))};
     save();renderSaved();show();status('Imported '+pl.tracks.length+' tracks, matching...');
   }catch(e){status('Import failed: '+e.message)}
+}
+function parseCsv(text){
+  const Q=String.fromCharCode(34),NL=String.fromCharCode(10),CR=String.fromCharCode(13);
+  const rows=[];let row=[],cell='',inQ=false;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(inQ){if(ch===Q){if(text[i+1]===Q){cell+=Q;i++}else inQ=false}else cell+=ch}
+    else if(ch===Q)inQ=true;
+    else if(ch===','){row.push(cell);cell=''}
+    else if(ch===NL){row.push(cell);rows.push(row);row=[];cell=''}
+    else if(ch!==CR)cell+=ch;
+  }
+  if(cell||row.length){row.push(cell);rows.push(row)}
+  return rows;
+}
+async function importFile(f){
+  status('Reading '+f.name+'...');
+  try{
+    let text=await f.text();if(text.charCodeAt(0)===65279)text=text.slice(1);
+    const NL=String.fromCharCode(10);
+    const head=text.split(NL)[0].toLowerCase();
+    let tracks=[];
+    if(head.includes(',')&&(head.includes('track name')||head.includes('title')||head.includes('track'))){
+      const rows=parseCsv(text),h=rows[0].map(x=>x.trim().toLowerCase());
+      const col=(...names)=>h.findIndex(x=>names.includes(x));
+      const ti=col('track name','track','title','name'),ai=col('artist name(s)','artist name','artist','artists'),di=col('track duration (ms)','duration (ms)','duration_ms','duration');
+      if(ti<0||ai<0)throw new Error('CSV needs a track name column and an artist column');
+      tracks=rows.slice(1).filter(r=>r[ti]&&r[ti].trim()).map(r=>({title:r[ti].trim(),artist:(r[ai]||'').split(';').join(', ').trim(),durationMs:Number(r[di])||null,m:null}));
+    }else{
+      tracks=text.split(NL).map(l=>l.trim()).filter(Boolean).map(l=>{const x=l.indexOf(' - ');return x>0?{title:l.slice(x+3).trim(),artist:l.slice(0,x).trim(),durationMs:null,m:null}:{title:l,artist:'',durationMs:null,m:null}});
+    }
+    if(!tracks.length)throw new Error('No tracks found in that file');
+    pl={id:'f'+Date.now().toString(36),name:f.name.replace(/[.][^.]*$/,''),cover:'',maybeTruncated:false,tracks};
+    save();renderSaved();show();status('Imported '+tracks.length+' tracks from the file, matching...');
+  }catch(e){status('File import failed: '+e.message)}
 }
 const mainArtist=a=>nrm(String(a.artist||'').split(/,|&| feat[.]?| ft[.]?| x /i)[0]);
 function fileCore(c,name){
@@ -132,7 +173,7 @@ function step(d){const n=cur+d;if(pl&&n>=0&&n<pl.tracks.length)play(n)}
 async function play(i){
   if(!pl||!pl.tracks[i])return;
   const t=pl.tracks[i],token=++playToken;cur=i;mark();
-  if(!t.m||!t.m.albumId){note('No Deezer match for "'+t.title+'", skipping');setTimeout(()=>{if(token===playToken)step(1)},800);return}
+  if(!t.m||!t.m.albumId){note('No Deezer match for ['+t.title+'], skipping');setTimeout(()=>{if(token===playToken)step(1)},800);return}
   try{
     const c=await ensureAlbum(t.m.albumId);
     const want=nrm(t.m.trackTitle);
@@ -141,7 +182,7 @@ async function play(i){
     if(n<0){note('Track not found on its album, skipping');if(token===playToken)step(1);return}
     if(!(c.map[n]>=0)){
       note('Finding a source...');
-      if(!(await autoSource(c,n,token))){if(token===playToken){note('No source had "'+t.title+'", skipping');step(1)}return}
+      if(!(await autoSource(c,n,token))){if(token===playToken){note('No source had ['+t.title+'], skipping');step(1)}return}
     }
     if(token!==playToken)return;
     const a=$('#audio');a.src=c.files[c.map[n]].url;a.play().catch(e=>note('Play error: '+e));
@@ -151,6 +192,8 @@ async function play(i){
 $('#audio').onended=()=>step(1);
 $('#next').onclick=()=>step(1);$('#prev').onclick=()=>step(-1);
 $('#imp').onclick=doImport;
+$('#fileb').onclick=()=>$('#file').click();
+$('#file').onchange=e=>{const f=e.target.files[0];if(f)importFile(f);e.target.value=''};
 $('#link').addEventListener('keydown',e=>{if(e.key==='Enter')doImport()});
 const u=localStorage.getItem('aiomusic_manifest');
 if(!u)status('Open the Albums page first and load your manifest URL.');
