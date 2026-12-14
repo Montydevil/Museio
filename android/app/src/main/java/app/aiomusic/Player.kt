@@ -150,8 +150,17 @@ fun PlayerHost(vm: MainVM) {
         val miniR = with(density) { 22.dp.toPx() }
         val offset = remember { Animatable(heightPx) }
         val settle = remember { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow) }
-        LaunchedEffect(vm.showNow) {
-            offset.animateTo(if (vm.showNow) 0f else heightPx, settle)
+        var lastHeight by remember { mutableFloatStateOf(heightPx) }
+        LaunchedEffect(vm.showNow, heightPx) {
+            val resized = heightPx != lastHeight
+            lastHeight = heightPx
+            if (vm.showNow) {
+                offset.animateTo(0f, settle)
+            } else if (resized) {
+                offset.snapTo(heightPx)
+            } else {
+                offset.animateTo(heightPx, settle)
+            }
         }
         val progress = remember(heightPx) { { (1f - offset.value / heightPx).coerceIn(0f, 1f) } }
         val visible by remember(heightPx) { derivedStateOf { offset.value < heightPx - 1f } }
