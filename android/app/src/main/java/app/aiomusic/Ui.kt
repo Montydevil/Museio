@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
@@ -56,7 +57,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import coil.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 val Accent = Color(0xFFFA2D48)
 private val Placeholder = Color(0xFF8E8E93)
@@ -656,24 +659,186 @@ fun HomeScreen(vm: MainVM) {
 }
 
 @Composable
+fun SearchTrackRow(t: TrackLite, playing: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AsyncImage(
+            model = t.cover, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (playing) acc else MaterialTheme.colorScheme.onSurface)
+            Text(
+                listOf(t.artist, t.album).filter { it.isNotBlank() }.joinToString(" - "),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun SearchPlaylistRow(p: PlaylistLite, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        MixCover(listOf(p.cover), 56.dp, 6.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Playlist - ${p.count} tracks", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun SearchArtistRow(a: ArtistLite, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AsyncImage(
+            model = a.cover, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(56.dp).clip(CircleShape).background(Placeholder),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Artist", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
 fun SearchScreen(vm: MainVM) {
     var q by rememberSaveable { mutableStateOf("") }
+    val jelly = remember(vm.store.token, vm.store.server) {
+        if (vm.store.token.isEmpty()) null
+        else Jelly(Login(vm.store.server, vm.store.userId, vm.store.token, vm.store.userName), vm.store.deviceId)
+    }
+    var res by remember {
+        mutableStateOf(if (SearchCache.q == q.trim() && SearchCache.offline == vm.offline) SearchCache.results else null)
+    }
+    var busy by remember { mutableStateOf(false) }
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(q, vm.offline) {
+        val t = q.trim()
+        if (t.isEmpty()) {
+            res = null
+            SearchCache.q = ""
+            SearchCache.results = null
+            return@LaunchedEffect
+        }
+        if (SearchCache.q == t && SearchCache.offline == vm.offline && SearchCache.results != null) {
+            res = SearchCache.results
+            return@LaunchedEffect
+        }
+        delay(300)
+        busy = true
+        try {
+            val r = SearchEngine.search(vm, jelly, t)
+            res = r
+            SearchCache.q = t
+            SearchCache.offline = vm.offline
+            SearchCache.results = r
+        } finally {
+            busy = false
+        }
+    }
+
+    fun openArtist(a: ArtistLite) {
+        scope.launch {
+            try {
+                val tracks = if (vm.offline || a.id.isEmpty()) {
+                    SearchEngine.localTracks(vm).filter { it.artist.contains(a.name, ignoreCase = true) }
+                } else {
+                    jelly?.tracksQuery("ArtistIds=${a.id}&SortBy=Album,SortName&Limit=300").orEmpty()
+                }
+                vm.playlist = PlaylistFull(PlaylistLite("artist:${a.id}", a.name, a.cover, tracks.size), tracks)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w("search", "Could not open artist ${a.name}: ${e.message}")
+            }
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         Text("Search", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp))
         OutlinedTextField(
             value = q, onValueChange = { q = it },
-            placeholder = { Text(if (vm.offline) "Search downloads" else "Albums, artists") },
+            placeholder = { Text(if (vm.offline) "Search downloads" else "Songs, albums, playlists, artists") },
             leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = {
+                if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "Clear") }
+            },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { vm.search(q) }),
+            keyboardActions = KeyboardActions(onSearch = { }),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
-        if (vm.searching) Text("Searching...", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (vm.error.isNotEmpty()) Text(vm.error, modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(vm.results) { AlbumRow(it) { vm.openAlbum(it) } }
+        if (busy) Text("Searching...", modifier = Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val r = res
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+            if (r != null && r.isEmpty() && !busy) {
+                item {
+                    Text(
+                        "No results for \"${q.trim()}\"",
+                        modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (r != null) {
+                for (kind in r.order()) {
+                    when (kind) {
+                        "tracks" -> {
+                            val all = r.tracks.map { it.item }
+                            val shown = if (expanded["tracks"] == true) all else all.take(8)
+                            item(key = "h-tracks") { SectionHeader("Songs") }
+                            itemsIndexed(shown, key = { _, t -> "t-" + t.id }) { i, t ->
+                                SearchTrackRow(t, vm.nowId == t.id) { vm.playList(all, i) }
+                            }
+                            if (all.size > 8) item(key = "m-tracks") {
+                                TextButton(onClick = { expanded["tracks"] = expanded["tracks"] != true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                    Text(if (expanded["tracks"] == true) "Show less" else "Show all ${all.size}", color = acc)
+                                }
+                            }
+                        }
+                        "albums" -> {
+                            val all = r.albums.map { it.item }
+                            val shown = if (expanded["albums"] == true) all else all.take(6)
+                            item(key = "h-albums") { SectionHeader("Albums") }
+                            items(shown, key = { "a-" + it.id }) { a -> AlbumRow(a) { vm.openAlbum(a) } }
+                            if (all.size > 6) item(key = "m-albums") {
+                                TextButton(onClick = { expanded["albums"] = expanded["albums"] != true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                    Text(if (expanded["albums"] == true) "Show less" else "Show all ${all.size}", color = acc)
+                                }
+                            }
+                        }
+                        "playlists" -> {
+                            val all = r.playlists.map { it.item }
+                            val shown = if (expanded["playlists"] == true) all else all.take(6)
+                            item(key = "h-playlists") { SectionHeader("Playlists") }
+                            items(shown, key = { "p-" + it.id }) { p -> SearchPlaylistRow(p) { vm.openPlaylist(p) } }
+                            if (all.size > 6) item(key = "m-playlists") {
+                                TextButton(onClick = { expanded["playlists"] = expanded["playlists"] != true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                    Text(if (expanded["playlists"] == true) "Show less" else "Show all ${all.size}", color = acc)
+                                }
+                            }
+                        }
+                        else -> {
+                            val all = r.artists.map { it.item }
+                            val shown = if (expanded["artists"] == true) all else all.take(6)
+                            item(key = "h-artists") { SectionHeader("Artists") }
+                            items(shown, key = { "r-" + it.id.ifEmpty { it.name } }) { a -> SearchArtistRow(a) { openArtist(a) } }
+                            if (all.size > 6) item(key = "m-artists") {
+                                TextButton(onClick = { expanded["artists"] = expanded["artists"] != true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                    Text(if (expanded["artists"] == true) "Show less" else "Show all ${all.size}", color = acc)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
