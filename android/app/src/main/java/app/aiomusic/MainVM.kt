@@ -26,10 +26,19 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     init {
         Logs.init(File(app.filesDir, "logs"), store.verbose)
         Lyrics.init(app)
+        Updater.cleanup(app)
     }
 
     val dl = Downloads(app)
     private var jelly: Jelly? = null
+
+    val appVersion: String = Updater.installed(app)
+    var update by mutableStateOf<UpdateInfo?>(null)
+    var updateDismissed by mutableStateOf(false)
+    var updateMsg by mutableStateOf("")
+    var updating by mutableStateOf(false)
+    var updateProgress by mutableStateOf(0f)
+    private var lastCheck = 0L
 
     var signedIn by mutableStateOf(false)
     var showSettings by mutableStateOf(false)
@@ -124,6 +133,59 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     fun toggle() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNextMediaItem() }
     fun prev() { controller?.let { if (it.currentPosition > 3000) it.seekTo(0) else it.seekToPreviousMediaItem() } }
+
+    fun checkUpdate(manual: Boolean) {
+        if (offline) {
+            if (manual) updateMsg = "Turn off offline mode to check for updates"
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (!manual && now - lastCheck < 600_000L) return
+        lastCheck = now
+        if (manual) updateMsg = "Checking..."
+        viewModelScope.launch {
+            try {
+                val info = Updater.check()
+                if (info != null && Updater.newer(info.version, appVersion)) {
+                    update = info
+                    if (manual) updateDismissed = false
+                    updateMsg = "Version ${info.version} is available"
+                    Logs.i("update", "Update available: ${info.version} (installed $appVersion)")
+                } else {
+                    update = null
+                    if (manual) updateMsg = "You are up to date ($appVersion)"
+                    Logs.v("update", "No update (installed $appVersion)")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w("update", "Update check failed: ${e.message}")
+                if (manual) updateMsg = "Could not check: ${e.message}"
+            }
+        }
+    }
+
+    fun installUpdate() {
+        val info = update ?: return
+        if (updating) return
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            updating = true
+            updateProgress = 0f
+            try {
+                val f = Updater.download(ctx, info) { updateProgress = it }
+                val ok = Updater.install(ctx, f)
+                updateMsg = if (ok) "Opening the installer..." else "Allow installs from Museio, then tap Update again"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.e("update", "Update failed: ${e.message}")
+                updateMsg = "Update failed: ${e.message}"
+            } finally {
+                updating = false
+            }
+        }
+    }
 
     fun loadLyrics() {
         val id = nowId

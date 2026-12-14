@@ -8,15 +8,29 @@ android {
     namespace = "app.aiomusic"
     compileSdk = 34
 
+    signingConfigs {
+        create("museio") {
+            storeFile = file("museio.keystore")
+            storePassword = "museioalpha"
+            keyAlias = "museio"
+            keyPassword = "museioalpha"
+            storeType = "pkcs12"
+        }
+    }
+
     defaultConfig {
         applicationId = "app.museio"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.2.0"
+        versionCode = (project.findProperty("vcode") as String?)?.toInt() ?: 4
+        versionName = (project.findProperty("vname") as String?) ?: "0.3.0"
     }
     buildTypes {
-        release { isMinifyEnabled = false }
+        getByName("debug") { signingConfig = signingConfigs.getByName("museio") }
+        getByName("release") {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("museio")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

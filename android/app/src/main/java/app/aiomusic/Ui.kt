@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +54,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 
@@ -91,7 +94,47 @@ fun fmtSize(b: Long): String = when {
 }
 
 @Composable
+fun UpdateBanner(vm: MainVM, modifier: Modifier) {
+    val u = vm.update
+    if (u == null || vm.updateDismissed) return
+    Surface(
+        modifier.statusBarsPadding().padding(12.dp).fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shadowElevation = 6.dp,
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text("Update available: ${u.version}", fontWeight = FontWeight.SemiBold)
+            Text("You have ${vm.appVersion}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (vm.updating) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(progress = vm.updateProgress, color = Accent, modifier = Modifier.fillMaxWidth())
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { vm.updateDismissed = true }) { Text("Later") }
+                    Button(
+                        onClick = { vm.installUpdate() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
+                    ) { Text("Update") }
+                }
+            }
+            if (vm.updateMsg.isNotEmpty()) {
+                Text(vm.updateMsg, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
 fun AppRoot(vm: MainVM) {
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) vm.checkUpdate(false)
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         when {
             !vm.signedIn -> LoginScreen(vm)
@@ -100,6 +143,7 @@ fun AppRoot(vm: MainVM) {
             vm.showSettings -> SettingsScreen(vm)
             else -> MainScaffold(vm)
         }
+        UpdateBanner(vm, Modifier.align(Alignment.TopCenter))
     }
 }
 
@@ -237,6 +281,19 @@ fun SettingsScreen(vm: MainVM) {
         }
         Spacer(Modifier.height(4.dp))
         Text("Streaming changes apply to the next album or track you start.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(20.dp))
+        Text("Updates", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        NavRow(
+            "Check for updates",
+            "Version ${vm.appVersion}" + (if (vm.updateMsg.isNotEmpty()) ". ${vm.updateMsg}" else ""),
+        ) { vm.checkUpdate(true) }
+        if (vm.update != null) {
+            Button(
+                onClick = { vm.installUpdate() },
+                enabled = !vm.updating,
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
+            ) { Text(if (vm.updating) "Downloading..." else "Install ${vm.update?.version}") }
+        }
         Spacer(Modifier.height(20.dp))
         Text("Diagnostics", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         NavRow("Logs", "Alpha build. View, copy and clear logs.") { vm.showLogs = true }
