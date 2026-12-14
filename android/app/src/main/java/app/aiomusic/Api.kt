@@ -53,7 +53,7 @@ private suspend fun send(req: Request): JSONObject = withContext(Dispatchers.IO)
                 val msg = runCatching { JSONObject(t).optString("message") }.getOrNull()
                 throw HttpError(r.code, if (!msg.isNullOrBlank()) msg else "HTTP ${r.code}")
             }
-            JSONObject(t)
+            if (t.isBlank()) JSONObject() else JSONObject(t)
         }
     } catch (e: HttpError) {
         Logs.w("http", "$what failed: HTTP ${e.code}")
@@ -169,6 +169,16 @@ class Jelly(private val l: Login, private val deviceId: String) {
     suspend fun playlistTracks(id: String): List<TrackLite> {
         val a = send(get("/Playlists/$id/Items?userId=${l.userId}&Fields=Genres")).optJSONArray("Items") ?: return emptyList()
         return (0 until a.length()).map { track(a.getJSONObject(it)) }
+    }
+
+    suspend fun isFavorite(id: String): Boolean =
+        send(get("/Users/${l.userId}/Items/$id")).optJSONObject("UserData")?.optBoolean("IsFavorite", false) ?: false
+
+    suspend fun setFavorite(id: String, fav: Boolean) {
+        val b = Request.Builder()
+            .url("${l.server}/UserFavoriteItems/$id?userId=${l.userId}")
+            .header("Authorization", authValue(deviceId, l.token))
+        send(if (fav) b.post("{}".toRequestBody("application/json".toMediaType())).build() else b.delete().build())
     }
 
     suspend fun tracks(a: AlbumLite): AlbumFull {

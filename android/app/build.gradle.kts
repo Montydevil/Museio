@@ -22,8 +22,8 @@ android {
         applicationId = "app.museio"
         minSdk = 26
         targetSdk = 34
-        versionCode = (project.findProperty("vcode") as String?)?.toInt() ?: 5
-        versionName = (project.findProperty("vname") as String?) ?: "0.4.0"
+        versionCode = (project.findProperty("vcode") as String?)?.toInt() ?: 6
+        versionName = (project.findProperty("vname") as String?) ?: "0.5.0"
     }
     buildTypes {
         getByName("debug") { signingConfig = signingConfigs.getByName("museio") }
