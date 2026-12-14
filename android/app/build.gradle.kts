@@ -4,17 +4,24 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val keystorePassword: String? = System.getenv("KEYSTORE_PASSWORD")
+val keystoreAlias: String? = System.getenv("KEY_ALIAS")
+val keystoreKeyPassword: String? = System.getenv("KEY_PASSWORD")
+val hasSigningKey = keystorePassword != null && keystoreAlias != null && keystoreKeyPassword != null && file("museio.keystore").exists()
+
 android {
     namespace = "app.aiomusic"
     compileSdk = 34
 
     signingConfigs {
-        create("museio") {
-            storeFile = file("museio.keystore")
-            storePassword = "museioalpha"
-            keyAlias = "museio"
-            keyPassword = "museioalpha"
-            storeType = "pkcs12"
+        if (hasSigningKey) {
+            create("museio") {
+                storeFile = file("museio.keystore")
+                storePassword = keystorePassword
+                keyAlias = keystoreAlias
+                keyPassword = keystoreKeyPassword
+                storeType = "pkcs12"
+            }
         }
     }
 
@@ -26,10 +33,10 @@ android {
         versionName = (project.findProperty("vname") as String?) ?: "0.5.0"
     }
     buildTypes {
-        getByName("debug") { signingConfig = signingConfigs.getByName("museio") }
+        getByName("debug") { signingConfigs.findByName("museio")?.let { signingConfig = it } }
         getByName("release") {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("museio")
+            signingConfigs.findByName("museio")?.let { signingConfig = it }
         }
     }
     compileOptions {

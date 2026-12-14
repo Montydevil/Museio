@@ -23,9 +23,15 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Restore signing key
-        run: base64 -d android/keystore.b64 > android/app/museio.keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: printf '%s' "$KEYSTORE_B64" | base64 -d > android/app/museio.keystore
       - name: Build APK
         working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug -Pvname=${{ inputs.version }} -Pvcode=$((100 + ${{ github.run_number }})) --stacktrace
       - name: Name the APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk museio-${{ inputs.version }}.apk
