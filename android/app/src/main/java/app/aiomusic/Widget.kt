@@ -110,7 +110,7 @@ object WidgetData {
     }
 
     suspend fun record(ctx: Context, info: AlbumLite) {
-        val bmp = ArtLoader.load(info.cover, 96)
+        val bmp = ArtLoader.load(info.cover, 192)
         withContext(Dispatchers.IO) {
             if (bmp != null) {
                 recentFile(ctx, info.id).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -152,12 +152,20 @@ class MuseioWidget : AppWidgetProvider() {
         private fun layoutFor(o: Bundle): Int {
             val w = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
             val h = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
+            val narrow = w < 180
             return when {
                 h < 90 -> R.layout.widget_compact
-                w < 180 -> R.layout.widget_square
+                narrow && h >= 300 -> R.layout.widget_square_xl
+                narrow && h >= 210 -> R.layout.widget_square_l
+                narrow -> R.layout.widget_square
+                h >= 290 -> R.layout.widget_full_xl
+                h >= 180 -> R.layout.widget_full_l
                 else -> R.layout.widget_full
             }
         }
+
+        private fun hasRecents(layout: Int): Boolean =
+            layout == R.layout.widget_full || layout == R.layout.widget_full_l || layout == R.layout.widget_full_xl
 
         private fun control(ctx: Context, action: String, code: Int): PendingIntent {
             val i = Intent(ctx, PlaybackService::class.java).setAction(action)
@@ -198,7 +206,7 @@ class MuseioWidget : AppWidgetProvider() {
                 rv.setOnClickPendingIntent(R.id.wnext, control(ctx, PlaybackService.ACTION_NEXT, 2))
                 rv.setOnClickPendingIntent(R.id.wprev, control(ctx, PlaybackService.ACTION_PREV, 3))
                 rv.setOnClickPendingIntent(R.id.wroot, open(ctx, null, 4))
-                if (layout == R.layout.widget_full) {
+                if (hasRecents(layout)) {
                     val slots = listOf(R.id.wr0, R.id.wr1, R.id.wr2, R.id.wr3)
                     for (i in slots.indices) {
                         val item = recents.getOrNull(i)
