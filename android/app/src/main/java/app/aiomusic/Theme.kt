@@ -1,0 +1,139 @@
+package app.aiomusic
+
+import android.content.Context
+import android.graphics.drawable.BitmapDrawable
+import android.os.Build
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.graphics.ColorUtils
+import androidx.palette.graphics.Palette
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class PaletteOption(val id: String, val name: String, val color: Color)
+
+val Palettes = listOf(
+    PaletteOption("dynamic", "Material You", Color.Unspecified),
+    PaletteOption("red", "Red", Color(0xFFFA2D48)),
+    PaletteOption("blue", "Blue", Color(0xFF0A84FF)),
+    PaletteOption("green", "Green", Color(0xFF30D158)),
+    PaletteOption("purple", "Purple", Color(0xFFBF5AF2)),
+    PaletteOption("orange", "Orange", Color(0xFFFF9F0A)),
+    PaletteOption("pink", "Pink", Color(0xFFFF6482)),
+)
+
+object ThemeState {
+    var mode by mutableStateOf("system")
+    var palette by mutableStateOf("red")
+    private var loaded = false
+
+    private fun prefs(c: Context) = c.getSharedPreferences("museio_theme", Context.MODE_PRIVATE)
+
+    fun load(c: Context) {
+        if (loaded) return
+        loaded = true
+        val p = prefs(c)
+        mode = p.getString("mode", "system") ?: "system"
+        palette = p.getString("palette", "red") ?: "red"
+    }
+
+    fun set(c: Context, m: String, p: String) {
+        mode = m
+        palette = p
+        prefs(c).edit().putString("mode", m).putString("palette", p).apply()
+    }
+}
+
+val acc: Color
+    @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+
+private fun custom(a: Color, dark: Boolean): ColorScheme =
+    if (dark) {
+        darkColorScheme(
+            primary = a, onPrimary = Color.White, background = Color.Black, surface = Color(0xFF1C1C1E),
+            onBackground = Color.White, onSurface = Color.White,
+            surfaceVariant = Color(0xFF2C2C2E), onSurfaceVariant = Color(0xFF9A9AA0),
+        )
+    } else {
+        lightColorScheme(
+            primary = a, onPrimary = Color.White, background = Color.White, surface = Color.White,
+            onBackground = Color.Black, onSurface = Color.Black,
+            surfaceVariant = Color(0xFFF2F2F7), onSurfaceVariant = Color(0xFF6D6D72),
+        )
+    }
+
+fun schemeFor(ctx: Context, dark: Boolean, palette: String): ColorScheme {
+    if (palette == "dynamic" && Build.VERSION.SDK_INT >= 31) {
+        return if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+    }
+    val a = Palettes.firstOrNull { it.id == palette && it.color != Color.Unspecified }?.color ?: Accent
+    return custom(a, dark)
+}
+
+fun swatchBrush(ctx: Context, o: PaletteOption): Brush {
+    if (o.id == "dynamic") {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val d = dynamicDarkColorScheme(ctx)
+            return Brush.linearGradient(listOf(d.primary, d.tertiary))
+        }
+        return SolidColor(Accent)
+    }
+    return SolidColor(o.color)
+}
+
+@Composable
+fun AppTheme(content: @Composable () -> Unit) {
+    val ctx = LocalContext.current
+    remember(ctx) { ThemeState.load(ctx) }
+    val dark = when (ThemeState.mode) {
+        "light" -> false
+        "dark" -> true
+        else -> isSystemInDarkTheme()
+    }
+    MaterialTheme(colorScheme = schemeFor(ctx, dark, ThemeState.palette), content = content)
+}
+
+data class ArtColors(val base: Color, val accent: Color)
+
+@Composable
+fun rememberArtColors(url: String): State<ArtColors?> {
+    val ctx = LocalContext.current
+    return produceState<ArtColors?>(initialValue = null, url) {
+        if (url.isEmpty()) {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            try {
+                val req = ImageRequest.Builder(ctx).data(url).allowHardware(false).size(160).build()
+                val res = ctx.imageLoader.execute(req)
+                val bmp = ((res as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
+                if (bmp == null) {
+                    null
+                } else {
+                    val pal = Palette.from(bmp).maximumColorCount(16).generate()
+                    val dom = pal.getDominantColor(0xFF2C2C2E.toInt())
+                    val dark = pal.getDarkMutedColor(pal.getDarkVibrantColor(dom))
+                    val vib = pal.getLightVibrantColor(pal.getVibrantColor(dom))
+                    ArtColors(
+                        Color(ColorUtils.blendARGB(dark, android.graphics.Color.BLACK, 0.25f)),
+                        Color(ColorUtils.blendARGB(vib, android.graphics.Color.WHITE, 0.3f)),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+}

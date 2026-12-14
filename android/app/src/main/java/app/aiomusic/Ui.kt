@@ -1,18 +1,17 @@
 package app.aiomusic
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,26 +20,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -65,31 +54,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 
 val Accent = Color(0xFFFA2D48)
 private val Placeholder = Color(0xFF8E8E93)
-
-@Composable
-fun AppTheme(content: @Composable () -> Unit) {
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val scheme = if (dark) {
-        darkColorScheme(
-            primary = Accent, background = Color.Black, surface = Color(0xFF1C1C1E),
-            onBackground = Color.White, onSurface = Color.White,
-            surfaceVariant = Color(0xFF2C2C2E), onSurfaceVariant = Color(0xFF9A9AA0),
-        )
-    } else {
-        lightColorScheme(
-            primary = Accent, background = Color.White, surface = Color.White,
-            onBackground = Color.Black, onSurface = Color.Black,
-            surfaceVariant = Color(0xFFF2F2F7), onSurfaceVariant = Color(0xFF6D6D72),
-        )
-    }
-    MaterialTheme(colorScheme = scheme, content = content)
-}
 
 fun fmt(ms: Long?): String {
     if (ms == null || ms <= 0) return ""
@@ -118,13 +87,13 @@ fun UpdateBanner(vm: MainVM, modifier: Modifier) {
             Text("You have ${vm.appVersion}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (vm.updating) {
                 Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(progress = vm.updateProgress, color = Accent, modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(progress = vm.updateProgress, color = acc, modifier = Modifier.fillMaxWidth())
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { vm.updateDismissed = true }) { Text("Later") }
                     Button(
                         onClick = { vm.installUpdate() },
-                        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = acc, contentColor = MaterialTheme.colorScheme.onPrimary),
                     ) { Text("Update") }
                 }
             }
@@ -197,7 +166,7 @@ fun LoginScreen(vm: MainVM) {
         Button(
             onClick = { vm.signIn(server, user, pass) },
             enabled = !vm.busy && server.isNotBlank() && user.isNotBlank(),
-            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
+            colors = ButtonDefaults.buttonColors(containerColor = acc, contentColor = MaterialTheme.colorScheme.onPrimary),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().height(50.dp),
         ) { Text(if (vm.busy) "Signing in..." else "Sign in", fontWeight = FontWeight.SemiBold) }
@@ -214,7 +183,7 @@ fun QualityRow(title: String, sub: String, selected: Boolean, onClick: () -> Uni
         Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = Accent))
+        RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = acc))
         Spacer(Modifier.width(12.dp))
         Column {
             Text(title, fontSize = 17.sp)
@@ -233,6 +202,50 @@ fun NavRow(title: String, sub: String, onClick: () -> Unit) {
             Text(title, fontSize = 17.sp)
             Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+fun AppearanceSection() {
+    val ctx = LocalContext.current
+    Text("Appearance", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+    QualityRow("Follow system", "Light or dark, matching your phone.", ThemeState.mode == "system") {
+        ThemeState.set(ctx, "system", ThemeState.palette)
+    }
+    QualityRow("Light", "Always light.", ThemeState.mode == "light") {
+        ThemeState.set(ctx, "light", ThemeState.palette)
+    }
+    QualityRow("Dark", "Always dark.", ThemeState.mode == "dark") {
+        ThemeState.set(ctx, "dark", ThemeState.palette)
+    }
+    Spacer(Modifier.height(12.dp))
+    Text("Colour theme", fontSize = 16.sp)
+    Spacer(Modifier.height(8.dp))
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Palettes.filter { it.id != "dynamic" || Build.VERSION.SDK_INT >= 31 }.forEach { o ->
+            val sel = ThemeState.palette == o.id
+            Column(
+                Modifier.clickable { ThemeState.set(ctx, ThemeState.mode, o.id) }.padding(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier.size(46.dp).clip(CircleShape).background(swatchBrush(ctx, o))
+                        .border(
+                            if (sel) 3.dp else 1.dp,
+                            if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                            CircleShape,
+                        ),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(o.name, fontSize = 12.sp)
+            }
+        }
+    }
+    if (Build.VERSION.SDK_INT >= 31) {
+        Text(
+            "Material You uses the colours from your wallpaper.",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -275,13 +288,15 @@ fun SettingsScreen(vm: MainVM) {
     var hist by remember { mutableStateOf(vm.historyCount()) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.showSettings = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Accent) }
+            IconButton(onClick = { vm.showSettings = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
             Text("Settings", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(16.dp))
         Text("Account", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Text("${vm.userName} on ${vm.store.server}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = { vm.signOut() }) { Text("Sign out", color = MaterialTheme.colorScheme.error) }
+        Spacer(Modifier.height(20.dp))
+        AppearanceSection()
         Spacer(Modifier.height(20.dp))
         Text("Offline", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -294,7 +309,7 @@ fun SettingsScreen(vm: MainVM) {
             }
             Switch(
                 checked = vm.offline, onCheckedChange = { vm.switchOffline(it) },
-                colors = SwitchDefaults.colors(checkedTrackColor = Accent),
+                colors = SwitchDefaults.colors(checkedTrackColor = acc),
             )
         }
         val dlSize = remember(vm.dl.albums) { fmtSize(vm.dl.sizeBytes()) }
@@ -328,8 +343,8 @@ fun SettingsScreen(vm: MainVM) {
                     Button(
                         onClick = { vm.setKbps(k) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (sel) Accent else MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                            containerColor = if (sel) acc else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                         ),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -350,7 +365,7 @@ fun SettingsScreen(vm: MainVM) {
             Button(
                 onClick = { vm.installUpdate() },
                 enabled = !vm.updating,
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = acc, contentColor = MaterialTheme.colorScheme.onPrimary),
             ) { Text(if (vm.updating) "Downloading..." else "Install ${vm.update?.version}") }
         }
         Spacer(Modifier.height(20.dp))
@@ -366,7 +381,7 @@ fun LogsScreen(vm: MainVM) {
     val list = Logs.lines.toList().asReversed()
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.showLogs = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Accent) }
+            IconButton(onClick = { vm.showLogs = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
             Text("Logs", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         }
         Text(
@@ -384,7 +399,7 @@ fun LogsScreen(vm: MainVM) {
             }
             Switch(
                 checked = Logs.verbose, onCheckedChange = { vm.toggleVerbose(it) },
-                colors = SwitchDefaults.colors(checkedTrackColor = Accent),
+                colors = SwitchDefaults.colors(checkedTrackColor = acc),
             )
         }
         Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -416,7 +431,7 @@ fun DownloadsScreen(vm: MainVM) {
     val size = remember(vm.dl.albums) { fmtSize(vm.dl.sizeBytes()) }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.showDownloads = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Accent) }
+            IconButton(onClick = { vm.showDownloads = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
             Text("Downloads", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         }
         Text(
@@ -476,7 +491,7 @@ fun MainScaffold(vm: MainVM) {
                     if (vm.hasNow) MiniPlayer(vm)
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                         val colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = Color.Transparent,
+                            selectedIconColor = acc, selectedTextColor = acc, indicatorColor = Color.Transparent,
                         )
                         NavigationBarItem(tab == 0, { tab = 0; vm.album = null; vm.playlist = null }, { Icon(Icons.Filled.Home, null) }, label = { Text("Listen Now") }, colors = colors)
                         NavigationBarItem(tab == 1, { tab = 1; vm.album = null; vm.playlist = null }, { Icon(Icons.Filled.Search, null) }, label = { Text("Search") }, colors = colors)
@@ -499,11 +514,7 @@ fun MainScaffold(vm: MainVM) {
                 }
             }
         }
-        AnimatedVisibility(
-            visible = vm.showNow,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
-        ) { NowPlaying(vm) }
+        PlayerHost(vm)
     }
 }
 
@@ -570,7 +581,7 @@ fun SectionHeader(title: String, trailing: String? = null, onTrailing: () -> Uni
     Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         if (trailing != null) {
-            TextButton(onClick = onTrailing) { Text(trailing, color = Accent) }
+            TextButton(onClick = onTrailing) { Text(trailing, color = acc) }
         }
     }
 }
@@ -612,7 +623,7 @@ fun HomeScreen(vm: MainVM) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { Text("Listen Now", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
         if (vm.offline) {
-            item { Text("Offline mode. Showing downloads only.", color = Accent, modifier = Modifier.padding(horizontal = 16.dp)) }
+            item { Text("Offline mode. Showing downloads only.", color = acc, modifier = Modifier.padding(horizontal = 16.dp)) }
         }
         if (vm.status.isNotEmpty()) {
             item { Text(vm.status, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
@@ -703,7 +714,7 @@ fun LibraryScreen(vm: MainVM) {
                 Modifier.fillMaxWidth().clickable { vm.showSettings = true }.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.Settings, null, tint = Accent)
+                Icon(Icons.Filled.Settings, null, tint = acc)
                 Spacer(Modifier.width(14.dp))
                 Text("Settings", fontSize = 18.sp)
             }
@@ -712,7 +723,7 @@ fun LibraryScreen(vm: MainVM) {
                 Modifier.fillMaxWidth().clickable { vm.showDownloads = true }.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.Download, null, tint = Accent)
+                Icon(Icons.Filled.Download, null, tint = acc)
                 Spacer(Modifier.width(14.dp))
                 Text("Downloads", fontSize = 18.sp)
             }
@@ -726,7 +737,7 @@ fun LibraryScreen(vm: MainVM) {
         item {
             if (!vm.offline && !vm.libraryDone) {
                 TextButton(onClick = { vm.loadLibrary() }, modifier = Modifier.padding(8.dp)) {
-                    Text(if (vm.loadingLibrary) "Loading..." else "Load more", color = Accent)
+                    Text(if (vm.loadingLibrary) "Loading..." else "Load more", color = acc)
                 }
             }
         }
@@ -737,7 +748,7 @@ fun LibraryScreen(vm: MainVM) {
 fun PillButton(label: String, icon: ImageVector, onClick: () -> Unit) {
     Button(
         onClick = onClick,
-        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = Accent),
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = acc),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.width(150.dp).height(46.dp),
     ) {
@@ -752,7 +763,7 @@ fun WideButton(label: String, icon: ImageVector, enabled: Boolean, onClick: () -
     Button(
         onClick = onClick,
         enabled = enabled,
-        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = Accent),
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = acc),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.width(312.dp).height(46.dp),
     ) {
@@ -768,7 +779,7 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth()) {
-                    IconButton(onClick = { vm.playlist = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Accent) }
+                    IconButton(onClick = { vm.playlist = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
                 }
                 AsyncImage(
                     model = p.info.cover, contentDescription = null, contentScale = ContentScale.Crop,
@@ -796,9 +807,9 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
         itemsIndexed(p.tracks) { i, t ->
             val on = vm.nowId == t.id
             Row(Modifier.fillMaxWidth().clickable { vm.playList(p.tracks, i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${i + 1}", modifier = Modifier.width(32.dp), color = if (on) Accent else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${i + 1}", modifier = Modifier.width(32.dp), color = if (on) acc else MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(Modifier.weight(1f)) {
-                    Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) Accent else MaterialTheme.colorScheme.onSurface)
+                    Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                     Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
@@ -827,7 +838,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth()) {
-                    IconButton(onClick = { vm.album = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Accent) }
+                    IconButton(onClick = { vm.album = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
                 }
                 AsyncImage(
                     model = info.cover, contentDescription = null, contentScale = ContentScale.Crop,
@@ -835,7 +846,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(info.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                Text(info.artist, fontSize = 20.sp, color = Accent, textAlign = TextAlign.Center)
+                Text(info.artist, fontSize = 20.sp, color = acc, textAlign = TextAlign.Center)
                 if (info.year.isNotBlank()) Text(info.year, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -878,14 +889,14 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
             val prog = vm.dl.progress[t.id]
             val has = vm.dl.files.containsKey(t.id)
             Row(Modifier.fillMaxWidth().clickable { vm.play(i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${t.number}", modifier = Modifier.width(32.dp), color = if (on) Accent else MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(t.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) Accent else MaterialTheme.colorScheme.onSurface)
+                Text("${t.number}", modifier = Modifier.width(32.dp), color = if (on) acc else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                 Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                     if (prog != null) {
-                        CircularProgressIndicator(progress = prog, modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
+                        CircularProgressIndicator(progress = prog, modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = acc)
                     } else if (has) {
-                        Icon(Icons.Filled.DownloadDone, null, tint = Accent, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Filled.DownloadDone, null, tint = acc, modifier = Modifier.size(20.dp))
                     } else if (!vm.offline) {
                         IconButton(onClick = { vm.downloadTrack(t) }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Filled.Download, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -896,200 +907,4 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
             HorizontalDivider(Modifier.padding(start = 48.dp))
         }
     }
-}
-
-@Composable
-fun MiniPlayer(vm: MainVM) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth().clickable { vm.showNow = true }) {
-        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AsyncImage(
-                model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(vm.nowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                Text(vm.nowArtist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = { vm.toggle() }) { Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, null) }
-            IconButton(onClick = { vm.next() }) { Icon(Icons.Filled.SkipNext, null) }
-        }
-    }
-}
-
-@Composable
-fun LyricsPane(vm: MainVM, modifier: Modifier) {
-    val lines = vm.lyrics
-    val synced = lines.any { it.startMs >= 0 }
-    val idx = if (synced) lines.indexOfLast { it.startMs >= 0 && it.startMs <= vm.position } else -1
-    val state = rememberLazyListState()
-    LaunchedEffect(idx) {
-        if (idx >= 0) state.animateScrollToItem((idx - 2).coerceAtLeast(0))
-    }
-    Box(
-        modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (lines.isEmpty()) {
-            Text(
-                if (vm.lyricsLoading) "Loading lyrics..." else "No lyrics for this track",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(16.dp)) {
-                itemsIndexed(lines) { i, l ->
-                    Text(
-                        l.text.ifBlank { "..." },
-                        fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                        color = if (!synced || i == idx) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 6.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun NowAction(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
-    Column(
-        Modifier.clip(RoundedCornerShape(12.dp)).clickable { onClick() }.padding(horizontal = 18.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, label, tint = if (active) Accent else MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(label, fontSize = 12.sp, color = if (active) Accent else MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun QueueSheet(vm: MainVM) {
-    LaunchedEffect(Unit) { vm.refreshQueue() }
-    val state = rememberLazyListState()
-    LaunchedEffect(vm.queue.size) {
-        if (vm.queue.isNotEmpty()) state.scrollToItem(vm.queueIndex.coerceIn(0, vm.queue.size - 1))
-    }
-    ModalBottomSheet(onDismissRequest = { vm.showQueue = false }) {
-        Text("Queue", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-        if (vm.queue.isEmpty()) {
-            Text("Nothing in the queue", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
-        }
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), state = state) {
-            itemsIndexed(vm.queue) { i, q ->
-                val on = i == vm.queueIndex
-                Row(
-                    Modifier.fillMaxWidth().clickable { vm.jumpTo(i) }.padding(horizontal = 24.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AsyncImage(
-                        model = q.art, contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(q.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) Accent else MaterialTheme.colorScheme.onSurface)
-                        Text(q.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-fun NowPlaying(vm: MainVM) {
-    LaunchedEffect(Unit) {
-        while (true) {
-            vm.tick()
-            delay(500)
-        }
-    }
-    LaunchedEffect(vm.nowId) { vm.loadLyrics() }
-    var showLyrics by remember { mutableStateOf(false) }
-    var drag by remember { mutableStateOf<Float?>(null) }
-    val dur = maxOf(vm.duration, 1L).toFloat()
-    val dim = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(Modifier.fillMaxWidth()) {
-            IconButton(onClick = { vm.showNow = false }) {
-                Icon(Icons.Filled.KeyboardArrowDown, null, modifier = Modifier.size(32.dp))
-            }
-        }
-        Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-            if (showLyrics) {
-                LyricsPane(vm, Modifier.fillMaxSize())
-            } else {
-                AsyncImage(
-                    model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().shadow(16.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).background(Placeholder),
-                )
-            }
-            IconButton(
-                onClick = { vm.toggleFavorite() },
-                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(40.dp).clip(CircleShape).background(Color(0x66000000)),
-            ) {
-                Icon(
-                    if (vm.nowFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    "Favourite",
-                    tint = if (vm.nowFav) Accent else Color.White,
-                )
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-        Text(vm.nowTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        Text(vm.nowArtist, fontSize = 18.sp, color = Accent, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        if (vm.nowAlbum.isNotEmpty()) {
-            Text(vm.nowAlbum, fontSize = 15.sp, color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        }
-        Spacer(Modifier.height(12.dp))
-        Slider(
-            value = (drag ?: vm.position.toFloat()).coerceIn(0f, dur),
-            onValueChange = { drag = it },
-            onValueChangeFinished = {
-                drag?.let { vm.seek(it.toLong()) }
-                drag = null
-            },
-            valueRange = 0f..dur,
-            colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(fmt(drag?.toLong() ?: vm.position), fontSize = 12.sp, color = dim)
-            Text(fmt(vm.duration), fontSize = 12.sp, color = dim)
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.toggleShuffle() }) {
-                Icon(Icons.Filled.Shuffle, "Shuffle", tint = if (vm.shuffleOn) Accent else dim)
-            }
-            IconButton(onClick = { vm.prev() }, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Filled.SkipPrevious, "Previous", modifier = Modifier.size(36.dp))
-            }
-            IconButton(onClick = { vm.toggle() }, modifier = Modifier.size(80.dp)) {
-                Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play or pause", modifier = Modifier.size(60.dp))
-            }
-            IconButton(onClick = { vm.next() }, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Filled.SkipNext, "Next", modifier = Modifier.size(36.dp))
-            }
-            IconButton(onClick = { vm.cycleRepeat() }) {
-                Icon(
-                    if (vm.repeatState == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                    "Repeat",
-                    tint = if (vm.repeatState != Player.REPEAT_MODE_OFF) Accent else dim,
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            NowAction(Icons.Filled.Speaker, "Output", false) { vm.openOutput() }
-            NowAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue) { vm.showQueue = true }
-            NowAction(Icons.Filled.MusicNote, "Lyrics", showLyrics) { showLyrics = !showLyrics }
-        }
-        Spacer(Modifier.height(16.dp))
-    }
-    if (vm.showQueue) QueueSheet(vm)
 }
