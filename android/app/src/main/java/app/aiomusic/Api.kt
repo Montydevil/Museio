@@ -12,15 +12,17 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 data class AlbumLite(val id: String, val title: String, val artist: String, val year: String, val cover: String)
-data class TrackInfo(val number: Int, val title: String, val lengthMs: Long?)
-data class AlbumFull(val id: String, val title: String, val artist: String, val year: String, val cover: String, val tracks: List<TrackInfo>)
-data class StreamOpt(val description: String, val resolveUrl: String)
-data class RemoteFile(val name: String, val trackNumber: Int?, val url: String)
-data class JobView(val finished: Boolean, val status: String, val progress: Double, val jobUrl: String, val files: List<RemoteFile>)
+data class TrackInfo(val id: String, val number: Int, val disc: Int, val title: String, val artist: String, val lengthMs: Long?)
+data class AlbumFull(val info: AlbumLite, val tracks: List<TrackInfo>)
+data class Login(val server: String, val userId: String, val token: String, val userName: String)
+
+class HttpError(val code: Int, msg: String) : IOException(msg)
+
+private const val Q = '"'
 
 private val http = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
-    .readTimeout(90, TimeUnit.SECONDS)
+    .readTimeout(60, TimeUnit.SECONDS)
     .build()
 
 private suspend fun send(req: Request): JSONObject = withContext(Dispatchers.IO) {
@@ -28,7 +30,7 @@ private suspend fun send(req: Request): JSONObject = withContext(Dispatchers.IO)
         val t = r.body?.string().orEmpty()
         if (!r.isSuccessful) {
             val msg = runCatching { JSONObject(t).optString("message") }.getOrNull()
-            throw IOException(if (!msg.isNullOrBlank()) msg else "HTTP ${r.code}")
+            throw HttpError(r.code, if (!msg.isNullOrBlank()) msg else "HTTP ${r.code}")
         }
         JSONObject(t)
     }
@@ -36,54 +38,95 @@ private suspend fun send(req: Request): JSONObject = withContext(Dispatchers.IO)
 
 fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
-suspend fun configureServer(server: String, cfg: JSONObject): String {
-    var s = server.trim().trimEnd('/')
-    if (!s.startsWith("http")) s = "http://$s"
-    val body = cfg.toString().toRequestBody("application/json".toMediaType())
-    return send(Request.Builder().url("$s/api/configure").post(body).build()).getString("manifestUrl")
+fun authValue(deviceId: String, token: String?): String {
+    val t = if (token != null) "Token=$Q$token$Q, " else ""
+    return "MediaBrowser ${t}Client=${Q}AIOMusic$Q, Device=${Q}Android$Q, DeviceId=$Q$deviceId$Q, Version=${Q}0.2.0$Q"
 }
 
-class Api(val base: String) {
-    private fun get(url: String) = Request.Builder().url(url).build()
+fun normalizeServer(input: String): String {
+    var s = input.trim().trimEnd('/')
+    if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://$s"
+    return s
+}
 
-    private fun lite(o: JSONObject) = AlbumLite(
-        o.optString("id"), o.optString("name"), o.optString("artist"), o.optString("year"), o.optString("poster"),
-    )
+suspend fun jellyfinLogin(serverInput: String, user: String, pass: String, deviceId: String): Login {
+    val server = normalizeServer(serverInput)
+    try {
+        send(Request.Builder().url("$server/System/Info/Public").build())
+    } catch (e: HttpError) {
+        throw IOException("That does not look like a Jellyfin server (HTTP ${e.code})")
+    }
+    val body = JSONObject().put("Username", user).put("Pw", pass).toString().toRequestBody("application/json".toMediaType())
+    val r = try {
+        send(
+            Request.Builder()
+                .url("$server/Users/AuthenticateByName")
+                .header("Authorization", authValue(deviceId, null))
+                .post(body)
+                .build(),
+        )
+    } catch (e: HttpError) {
+        if (e.code == 401 || e.code == 400) throw IOException("Wrong username or password")
+        throw e
+    }
+    val u = r.getJSONObject("User")
+    return Login(server, u.getString("Id"), r.getString("AccessToken"), u.optString("Name", user))
+}
 
-    private fun metas(o: JSONObject): List<AlbumLite> {
-        val a = o.optJSONArray("metas") ?: return emptyList()
-        return (0 until a.length()).map { lite(a.getJSONObject(it)) }
+class Jelly(private val l: Login, private val deviceId: String) {
+    private fun get(path: String) = Request.Builder()
+        .url(l.server + path)
+        .header("Authorization", authValue(deviceId, l.token))
+        .build()
+
+    private fun img(id: String) = "${l.server}/Items/$id/Images/Primary?maxHeight=640&quality=90&api_key=${l.token}"
+
+    private suspend fun items(params: String): List<JSONObject> {
+        val a = send(get("/Items?userId=${l.userId}&$params")).optJSONArray("Items") ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }
     }
 
-    suspend fun search(q: String): List<AlbumLite> = metas(send(get("$base/catalog/album/search?search=${enc(q)}")))
-
-    suspend fun catalog(id: String): List<AlbumLite> = metas(send(get("$base/catalog/album/${enc(id)}.json")))
-
-    suspend fun album(id: String): AlbumFull {
-        val m = send(get("$base/meta/album/${enc(id)}")).getJSONObject("meta")
-        val ta = m.optJSONArray("tracks")
-        val tracks = (0 until (ta?.length() ?: 0)).map {
-            val t = ta!!.getJSONObject(it)
-            TrackInfo(t.optInt("number", it + 1), t.optString("title"), if (t.isNull("lengthMs")) null else t.optLong("lengthMs"))
-        }
-        return AlbumFull(id, m.optString("name"), m.optString("artist"), m.optString("year"), m.optString("poster"), tracks)
+    private fun album(o: JSONObject): AlbumLite {
+        val id = o.getString("Id")
+        val artist = o.optString("AlbumArtist").ifBlank { o.optJSONArray("Artists")?.optString(0).orEmpty() }
+        val y = o.optInt("ProductionYear", 0)
+        return AlbumLite(id, o.optString("Name"), artist, if (y > 0) y.toString() else "", img(id))
     }
 
-    suspend fun streams(id: String): List<StreamOpt> {
-        val a = send(get("$base/stream/album/${enc(id)}")).optJSONArray("streams") ?: return emptyList()
-        return (0 until a.length()).map {
-            val s = a.getJSONObject(it)
-            StreamOpt(s.optString("description"), s.optString("resolveUrl"))
+    private val albumQ = "IncludeItemTypes=MusicAlbum&Recursive=true&ImageTypeLimit=1&EnableImageTypes=Primary"
+
+    suspend fun recent(): List<AlbumLite> = items("$albumQ&SortBy=DateCreated&SortOrder=Descending&Limit=30").map { album(it) }
+
+    suspend fun random(): List<AlbumLite> = items("$albumQ&SortBy=Random&Limit=30").map { album(it) }
+
+    suspend fun page(start: Int, limit: Int): List<AlbumLite> =
+        items("$albumQ&SortBy=SortName&SortOrder=Ascending&StartIndex=$start&Limit=$limit").map { album(it) }
+
+    suspend fun search(q: String): List<AlbumLite> = items("$albumQ&SearchTerm=${enc(q)}&Limit=50").map { album(it) }
+
+    suspend fun tracks(a: AlbumLite): AlbumFull {
+        val list = items("ParentId=${a.id}&IncludeItemTypes=Audio&Recursive=true&SortBy=ParentIndexNumber,IndexNumber,SortName&SortOrder=Ascending")
+        val t = list.mapIndexed { i, o ->
+            val artists = o.optJSONArray("Artists")
+            val artist = if (artists != null && artists.length() > 0) (0 until artists.length()).joinToString(", ") { artists.getString(it) } else a.artist
+            TrackInfo(
+                o.getString("Id"),
+                o.optInt("IndexNumber", i + 1),
+                o.optInt("ParentIndexNumber", 1),
+                o.optString("Name"),
+                artist,
+                if (o.has("RunTimeTicks")) o.optLong("RunTimeTicks") / 10000 else null,
+            )
         }
+        return AlbumFull(a, t)
     }
 
-    suspend fun job(url: String): JobView {
-        val o = send(get(url))
-        val ta = o.optJSONArray("tracks")
-        val files = (0 until (ta?.length() ?: 0)).map {
-            val t = ta!!.getJSONObject(it)
-            RemoteFile(t.optString("name"), if (t.isNull("trackNumber")) null else t.optInt("trackNumber"), t.optString("url"))
+    fun streamUrl(trackId: String, opus: Boolean, kbps: Int): String {
+        val base = "${l.server}/Audio/$trackId/universal?UserId=${l.userId}&DeviceId=${enc(deviceId)}&api_key=${l.token}"
+        return if (opus) {
+            "$base&Container=opus&TranscodingContainer=opus&TranscodingProtocol=http&AudioCodec=opus&MaxStreamingBitrate=${kbps * 1000}"
+        } else {
+            "$base&Container=flac,mp3,ogg,opus,wav&TranscodingContainer=flac&TranscodingProtocol=http&AudioCodec=flac&MaxStreamingBitrate=999999999"
         }
-        return JobView(o.optBoolean("finished"), o.optString("status"), o.optDouble("progress", 0.0), o.optString("jobUrl"), files)
     }
 }

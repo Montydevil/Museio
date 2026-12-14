@@ -3,8 +3,7 @@ package app.aiomusic
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
-import org.json.JSONArray
-import org.json.JSONObject
+import java.util.UUID
 
 class Store(ctx: Context) {
     private val p = EncryptedSharedPreferences.create(
@@ -15,29 +14,41 @@ class Store(ctx: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
 
-    var manifestBase: String
-        get() = p.getString("manifest", "") ?: ""
-        set(v) { p.edit().putString("manifest", v).apply() }
+    private fun s(k: String): String = p.getString(k, "") ?: ""
 
-    var server: String
-        get() = p.getString("server", "") ?: ""
-        set(v) { p.edit().putString("server", v).apply() }
+    val server: String get() = s("server")
+    val userName: String get() = s("user")
+    val userId: String get() = s("userId")
+    val token: String get() = s("token")
 
-    fun recents(): List<AlbumLite> {
-        val a = JSONArray(p.getString("recents", "[]") ?: "[]")
-        return (0 until a.length()).map {
-            val o = a.getJSONObject(it)
-            AlbumLite(o.optString("id"), o.optString("title"), o.optString("artist"), o.optString("year"), o.optString("cover"))
+    val deviceId: String
+        get() {
+            var d = s("device")
+            if (d.isEmpty()) {
+                d = UUID.randomUUID().toString()
+                p.edit().putString("device", d).apply()
+            }
+            return d
         }
+
+    var opus: Boolean
+        get() = p.getBoolean("opus", false)
+        set(v) { p.edit().putBoolean("opus", v).apply() }
+
+    var kbps: Int
+        get() = p.getInt("kbps", 128)
+        set(v) { p.edit().putInt("kbps", v).apply() }
+
+    fun save(l: Login) {
+        p.edit()
+            .putString("server", l.server)
+            .putString("userId", l.userId)
+            .putString("token", l.token)
+            .putString("user", l.userName)
+            .apply()
     }
 
-    fun saveRecents(list: List<AlbumLite>) {
-        val a = JSONArray()
-        list.forEach {
-            a.put(JSONObject().put("id", it.id).put("title", it.title).put("artist", it.artist).put("year", it.year).put("cover", it.cover))
-        }
-        p.edit().putString("recents", a.toString()).apply()
+    fun signOut() {
+        p.edit().remove("userId").remove("token").apply()
     }
-
-    fun clear() { p.edit().clear().apply() }
 }

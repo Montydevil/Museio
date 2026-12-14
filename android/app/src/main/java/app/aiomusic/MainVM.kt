@@ -16,25 +16,28 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import org.json.JSONException
-import org.json.JSONObject
 
 class MainVM(app: Application) : AndroidViewModel(app) {
     val store = Store(app)
-    var api: Api? = null
+    private var jelly: Jelly? = null
 
-    var configured by mutableStateOf(false)
+    var signedIn by mutableStateOf(false)
     var showSettings by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var error by mutableStateOf("")
+    var userName by mutableStateOf(store.userName)
+    var opus by mutableStateOf(store.opus)
+    var kbps by mutableStateOf(store.kbps)
 
-    var home by mutableStateOf<List<Pair<String, List<AlbumLite>>>>(emptyList())
+    var recent by mutableStateOf<List<AlbumLite>>(emptyList())
+    var discover by mutableStateOf<List<AlbumLite>>(emptyList())
     var loadingHome by mutableStateOf(false)
     var results by mutableStateOf<List<AlbumLite>>(emptyList())
     var searching by mutableStateOf(false)
-    var recents by mutableStateOf<List<AlbumLite>>(emptyList())
+    var library by mutableStateOf<List<AlbumLite>>(emptyList())
+    var libraryDone by mutableStateOf(false)
+    var loadingLibrary by mutableStateOf(false)
     var album by mutableStateOf<AlbumFull?>(null)
     var status by mutableStateOf("")
 
@@ -49,8 +52,6 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     val hasNow: Boolean get() = nowTitle.isNotEmpty()
 
     private var controller: MediaController? = null
-    private val sessions = mutableMapOf<String, AlbumSession>()
-    private var playJob: Job? = null
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -100,32 +101,34 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     fun next() { controller?.seekToNextMediaItem() }
     fun prev() { controller?.let { if (it.currentPosition > 3000) it.seekTo(0) else it.seekToPreviousMediaItem() } }
 
-    fun connect(server: String, text: String) {
+    fun setOpus(v: Boolean) {
+        opus = v
+        store.opus = v
+    }
+
+    fun setKbps(v: Int) {
+        kbps = v
+        store.kbps = v
+    }
+
+    private fun start(l: Login) {
+        jelly = Jelly(l, store.deviceId)
+        userName = l.userName
+        signedIn = true
+        showSettings = false
+        loadHome()
+    }
+
+    fun signIn(server: String, user: String, pass: String) {
         viewModelScope.launch {
             busy = true
             error = ""
             try {
-                val t = text.trim()
-                val manifest: String = if (t.startsWith("http")) {
-                    t
-                } else {
-                    if (server.isBlank()) throw IllegalArgumentException("Enter your server address")
-                    val obj = JSONObject(t)
-                    val direct = obj.optString("manifestUrl")
-                    if (direct.isNotBlank() && direct != "null") direct else configureServer(server, obj.optJSONObject("config") ?: obj)
-                }
-                val b = manifest.substringBefore("/manifest.json").trimEnd('/')
-                store.manifestBase = b
-                store.server = server.trim()
-                api = Api(b)
-                configured = true
-                showSettings = false
-                recents = store.recents()
-                loadHome()
+                val l = jellyfinLogin(server, user.trim(), pass, store.deviceId)
+                store.save(l)
+                start(l)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: JSONException) {
-                error = "That is not valid JSON. Paste the whole export from the addon page."
             } catch (e: Exception) {
                 error = e.message ?: e.toString()
             } finally {
@@ -134,167 +137,151 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun disconnect() {
-        playJob?.cancel()
+    fun signOut() {
         controller?.stop()
         controller?.clearMediaItems()
-        store.clear()
-        sessions.clear()
-        api = null
-        configured = false
+        store.signOut()
+        jelly = null
+        signedIn = false
         showSettings = false
         album = null
-        home = emptyList()
+        recent = emptyList()
+        discover = emptyList()
         results = emptyList()
-        recents = emptyList()
+        library = emptyList()
+        libraryDone = false
         nowTitle = ""
         showNow = false
+        error = ""
+    }
+
+    private fun fail(e: Exception) {
+        if (e is HttpError && e.code == 401) {
+            signOut()
+            error = "Session expired. Sign in again."
+        } else {
+            error = e.message ?: e.toString()
+        }
     }
 
     fun loadHome() {
-        val a = api ?: return
+        val j = jelly ?: return
         viewModelScope.launch {
             loadingHome = true
-            val out = mutableListOf<Pair<String, List<AlbumLite>>>()
-            for ((id, title) in listOf("dz-charts" to "Top Albums", "dz-new" to "New Releases")) {
-                try {
-                    val l = a.catalog(id)
-                    if (l.isNotEmpty()) out.add(title to l)
-                } catch (e: Exception) {
-                }
+            try {
+                recent = j.recent()
+                discover = j.random()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(e)
+            } finally {
+                loadingHome = false
             }
-            home = out
-            loadingHome = false
+        }
+    }
+
+    fun loadLibrary() {
+        val j = jelly ?: return
+        if (loadingLibrary || libraryDone) return
+        viewModelScope.launch {
+            loadingLibrary = true
+            try {
+                val page = j.page(library.size, 100)
+                library = library + page
+                if (page.size < 100) libraryDone = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(e)
+            } finally {
+                loadingLibrary = false
+            }
         }
     }
 
     fun search(q: String) {
-        val a = api ?: return
+        val j = jelly ?: return
         if (q.isBlank()) return
         viewModelScope.launch {
             searching = true
             error = ""
             try {
-                results = a.search(q.trim())
+                results = j.search(q.trim())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
+                fail(e)
             } finally {
                 searching = false
             }
         }
     }
 
-    fun openAlbum(id: String) {
-        val a = api ?: return
+    fun openAlbum(a: AlbumLite) {
+        val j = jelly ?: return
         viewModelScope.launch {
             status = ""
             error = ""
             try {
-                val full = a.album(id)
-                sessions.getOrPut(id) { AlbumSession(full) }
-                album = full
-                val lite = AlbumLite(full.id, full.title, full.artist, full.year, full.cover)
-                recents = (listOf(lite) + recents.filter { it.id != id }).take(20)
-                store.saveRecents(recents)
+                album = j.tracks(a)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
+                fail(e)
             }
         }
     }
 
     fun play(n: Int) {
         val a = album ?: return
-        val s = sessions[a.id] ?: return
-        val client = api ?: return
-        playJob?.cancel()
-        playJob = viewModelScope.launch {
-            try {
-                status = "Finding a source..."
-                if (!Resolver.ensureSource(client, s, n) { status = it }) {
-                    status = "No source has an exact match for '${a.tracks[n].title}'"
-                    return@launch
-                }
-                queueAndPlay(s, n, false)
-                status = ""
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                status = "Error: ${e.message}"
-            }
-        }
+        queue(a, n, false)
     }
 
     fun playAlbum(shuffle: Boolean) {
         val a = album ?: return
-        val s = sessions[a.id] ?: return
-        val client = api ?: return
-        playJob?.cancel()
-        playJob = viewModelScope.launch {
-            try {
-                status = "Finding a source..."
-                var ok = -1
-                for (n in 0 until minOf(a.tracks.size, 3)) {
-                    if (Resolver.ensureSource(client, s, n) { status = it }) {
-                        ok = n
-                        break
-                    }
-                }
-                if (ok < 0) {
-                    status = "No source has exact matches for this album yet"
-                    return@launch
-                }
-                queueAndPlay(s, ok, shuffle)
-                status = ""
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                status = "Error: ${e.message}"
-            }
+        if (a.tracks.isEmpty()) {
+            status = "This album has no tracks"
+            return
         }
+        queue(a, if (shuffle) a.tracks.indices.random() else 0, shuffle)
     }
 
-    private fun queueAndPlay(s: AlbumSession, n: Int, shuffle: Boolean) {
-        val c = controller ?: throw IllegalStateException("Player is not ready yet, try again")
-        val items = ArrayList<MediaItem>()
-        var start = -1
-        s.album.tracks.forEachIndexed { i, t ->
-            val k = s.map.getOrElse(i) { -1 }
-            if (k >= 0) {
-                if (i == n) start = items.size
-                val md = MediaMetadata.Builder()
-                    .setTitle(t.title)
-                    .setArtist(s.album.artist)
-                    .setAlbumTitle(s.album.title)
-                    .setTrackNumber(t.number)
-                if (s.album.cover.isNotBlank()) md.setArtworkUri(Uri.parse(s.album.cover))
-                items.add(
-                    MediaItem.Builder()
-                        .setMediaId("${s.album.id}#$i")
-                        .setUri(s.files[k].url)
-                        .setMediaMetadata(md.build())
-                        .build(),
-                )
-            }
+    private fun queue(a: AlbumFull, n: Int, shuffle: Boolean) {
+        val j = jelly ?: return
+        val c = controller
+        if (c == null) {
+            status = "Player is not ready yet, try again"
+            return
         }
-        if (items.isEmpty()) throw IllegalStateException("No playable files in that source")
-        if (start < 0) start = 0
+        if (a.tracks.isEmpty()) {
+            status = "This album has no tracks"
+            return
+        }
+        val items = a.tracks.map { t ->
+            val md = MediaMetadata.Builder()
+                .setTitle(t.title)
+                .setArtist(t.artist)
+                .setAlbumTitle(a.info.title)
+                .setTrackNumber(t.number)
+                .setArtworkUri(Uri.parse(a.info.cover))
+                .build()
+            MediaItem.Builder()
+                .setMediaId(t.id)
+                .setUri(j.streamUrl(t.id, opus, kbps))
+                .setMediaMetadata(md)
+                .build()
+        }
         c.shuffleModeEnabled = shuffle
-        c.setMediaItems(items, start, 0L)
+        c.setMediaItems(items, n, 0L)
         c.prepare()
         c.play()
+        status = ""
     }
 
     init {
-        val b = store.manifestBase
-        if (b.isNotEmpty()) {
-            api = Api(b)
-            configured = true
-            recents = store.recents()
-            loadHome()
+        if (store.token.isNotEmpty() && store.userId.isNotEmpty() && store.server.isNotEmpty()) {
+            start(Login(store.server, store.userId, store.token, store.userName))
         }
     }
 }

@@ -41,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,60 +80,120 @@ fun fmt(ms: Long?): String {
 @Composable
 fun AppRoot(vm: MainVM) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        if (!vm.configured || vm.showSettings) SetupScreen(vm) else MainScaffold(vm)
+        if (!vm.signedIn) {
+            LoginScreen(vm)
+        } else if (vm.showSettings) {
+            SettingsScreen(vm)
+        } else {
+            MainScaffold(vm)
+        }
     }
 }
 
 @Composable
-fun SetupScreen(vm: MainVM) {
+fun LoginScreen(vm: MainVM) {
     var server by remember { mutableStateOf(vm.store.server) }
-    var json by remember { mutableStateOf("") }
-    BackHandler(enabled = vm.configured) { vm.showSettings = false }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-    ) {
+    var user by remember { mutableStateOf(vm.store.userName) }
+    var pass by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Spacer(Modifier.height(32.dp))
         Text("AIOMusic", fontSize = 34.sp, fontWeight = FontWeight.Bold)
-        Text(
-            if (vm.configured) "Settings" else "Connect to your server",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text("Sign in to your Jellyfin server", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(20.dp))
         OutlinedTextField(
             value = server, onValueChange = { server = it },
-            label = { Text("Server address") },
-            placeholder = { Text("http://192.168.1.10:30377") },
+            label = { Text("Jellyfin server") },
+            placeholder = { Text("http://192.168.1.10:8096") },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
-            value = json, onValueChange = { json = it },
-            label = { Text("JSON from the addon page (or a manifest URL)") },
-            minLines = 6, maxLines = 12,
+            value = user, onValueChange = { user = it },
+            label = { Text("Username") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = pass, onValueChange = { pass = it },
+            label = { Text("Password") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { vm.signIn(server, user, pass) }),
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(16.dp))
         Button(
-            onClick = { vm.connect(server, json) },
-            enabled = !vm.busy && json.isNotBlank(),
+            onClick = { vm.signIn(server, user, pass) },
+            enabled = !vm.busy && server.isNotBlank() && user.isNotBlank(),
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().height(50.dp),
-        ) { Text(if (vm.busy) "Connecting..." else "Connect", fontWeight = FontWeight.SemiBold) }
+        ) { Text(if (vm.busy) "Signing in..." else "Sign in", fontWeight = FontWeight.SemiBold) }
         if (vm.error.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             Text(vm.error, color = MaterialTheme.colorScheme.error)
         }
-        if (vm.configured) {
-            Spacer(Modifier.height(16.dp))
-            Row {
-                TextButton(onClick = { vm.showSettings = false }) { Text("Back", color = Accent) }
-                Spacer(Modifier.width(8.dp))
-                TextButton(onClick = { vm.disconnect() }) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
-            }
+    }
+}
+
+@Composable
+fun QualityRow(title: String, sub: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = Accent))
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(title, fontSize = 17.sp)
+            Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+fun SettingsScreen(vm: MainVM) {
+    BackHandler { vm.showSettings = false }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { vm.showSettings = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Accent) }
+            Text("Settings", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Account", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Text("${vm.userName} on ${vm.store.server}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = { vm.signOut() }) { Text("Sign out", color = MaterialTheme.colorScheme.error) }
+        Spacer(Modifier.height(20.dp))
+        Text("Streaming quality", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        QualityRow("Lossless (FLAC)", "Original quality. This is the default.", !vm.opus) { vm.setOpus(false) }
+        QualityRow("Opus (transcoded)", "Uses less data. Your server converts each track as you play it.", vm.opus) { vm.setOpus(true) }
+        if (vm.opus) {
+            Spacer(Modifier.height(8.dp))
+            Text("Opus bitrate", fontSize = 16.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(96, 128, 192, 256).forEach { k ->
+                    val sel = vm.kbps == k
+                    Button(
+                        onClick = { vm.setKbps(k) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (sel) Accent else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) { Text("$k") }
+                }
+            }
+            Text("kbps", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Changes apply to the next album or track you start.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -211,20 +272,22 @@ fun AlbumRow(a: AlbumLite, onClick: () -> Unit) {
 
 @Composable
 fun HomeScreen(vm: MainVM) {
+    val sections = listOf("Recently Added" to vm.recent, "Discover" to vm.discover).filter { it.second.isNotEmpty() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { Text("Listen Now", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
-        if (vm.home.isEmpty()) {
+        if (sections.isEmpty()) {
             item {
                 Text(
-                    if (vm.loadingHome) "Loading..." else "Nothing to show here. Try Search.",
+                    if (vm.loadingHome) "Loading..." else "No albums found. Check that your Jellyfin music library has finished scanning.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
                 )
+                if (vm.error.isNotEmpty()) Text(vm.error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
             }
         }
-        items(vm.home) { (title, list) ->
+        items(sections) { (title, list) ->
             Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 8.dp))
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(list) { AlbumCard(it) { vm.openAlbum(it.id) } }
+                items(list) { AlbumCard(it) { vm.openAlbum(it) } }
             }
         }
     }
@@ -248,13 +311,14 @@ fun SearchScreen(vm: MainVM) {
         if (vm.searching) Text("Searching...", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (vm.error.isNotEmpty()) Text(vm.error, modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         LazyColumn(Modifier.fillMaxSize()) {
-            items(vm.results) { AlbumRow(it) { vm.openAlbum(it.id) } }
+            items(vm.results) { AlbumRow(it) { vm.openAlbum(it) } }
         }
     }
 }
 
 @Composable
 fun LibraryScreen(vm: MainVM) {
+    LaunchedEffect(Unit) { if (vm.library.isEmpty()) vm.loadLibrary() }
     LazyColumn(Modifier.fillMaxSize()) {
         item { Text("Library", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
         item {
@@ -264,15 +328,19 @@ fun LibraryScreen(vm: MainVM) {
             ) {
                 Icon(Icons.Filled.Settings, null, tint = Accent)
                 Spacer(Modifier.width(14.dp))
-                Text("Server settings", fontSize = 18.sp)
+                Text("Settings", fontSize = 18.sp)
             }
             HorizontalDivider()
-            Text("Recently Played", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp))
-            if (vm.recents.isEmpty()) {
-                Text("Albums you open appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+            Text("Albums", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp))
+        }
+        items(vm.library) { AlbumRow(it) { vm.openAlbum(it) } }
+        item {
+            if (!vm.libraryDone) {
+                TextButton(onClick = { vm.loadLibrary() }, modifier = Modifier.padding(8.dp)) {
+                    Text(if (vm.loadingLibrary) "Loading..." else "Load more", color = Accent)
+                }
             }
         }
-        items(vm.recents) { AlbumRow(it) { vm.openAlbum(it.id) } }
     }
 }
 
@@ -292,6 +360,7 @@ fun PillButton(label: String, icon: ImageVector, onClick: () -> Unit) {
 
 @Composable
 fun AlbumScreen(vm: MainVM, a: AlbumFull) {
+    val info = a.info
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -299,13 +368,13 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                     IconButton(onClick = { vm.album = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Accent) }
                 }
                 AsyncImage(
-                    model = a.cover, contentDescription = null, contentScale = ContentScale.Crop,
+                    model = info.cover, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.size(260.dp).shadow(12.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(Placeholder),
                 )
                 Spacer(Modifier.height(16.dp))
-                Text(a.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                Text(a.artist, fontSize = 20.sp, color = Accent, textAlign = TextAlign.Center)
-                if (a.year.isNotBlank()) Text(a.year, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(info.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text(info.artist, fontSize = 20.sp, color = Accent, textAlign = TextAlign.Center)
+                if (info.year.isNotBlank()) Text(info.year, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     PillButton("Play", Icons.Filled.PlayArrow) { vm.playAlbum(false) }
@@ -318,9 +387,9 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
             }
         }
         itemsIndexed(a.tracks) { i, t ->
-            val on = vm.nowId == "${a.id}#$i"
+            val on = vm.nowId == t.id
             Row(Modifier.fillMaxWidth().clickable { vm.play(i) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${i + 1}", modifier = Modifier.width(32.dp), color = if (on) Accent else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${t.number}", modifier = Modifier.width(32.dp), color = if (on) Accent else MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(t.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) Accent else MaterialTheme.colorScheme.onSurface)
                 Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             }
