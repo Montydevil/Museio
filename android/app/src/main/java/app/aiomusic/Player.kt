@@ -7,7 +7,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -55,27 +54,22 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val PH = Color(0xFF8E8E93)
 private val White70 = Color.White.copy(alpha = 0.7f)
 
-private fun Modifier.glass(radius: Dp): Modifier {
-    val shape = RoundedCornerShape(radius)
-    return this
-        .clip(shape)
-        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.08f))))
-        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.08f))), shape)
-}
+private fun clearOf(progress: Float): Float = ((1f - progress) * 2f).coerceIn(0f, 1f)
 
 @Composable
 fun PlayerHost(vm: MainVM) {
@@ -100,7 +94,7 @@ fun PlayerHost(vm: MainVM) {
                     .fillMaxSize()
                     .graphicsLayer {
                         translationY = offset.value
-                        alpha = (progress() * 3f).coerceIn(0f, 1f)
+                        alpha = (progress() * 4f).coerceIn(0f, 1f)
                         shape = topShape
                         clip = true
                     }
@@ -132,54 +126,76 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
         }
     }
     LaunchedEffect(vm.nowId) { vm.loadLyrics() }
+    val ctx = LocalContext.current
+    val blurOk = Build.VERSION.SDK_INT >= 31
     val art by rememberArtColors(vm.nowArt)
     val base by animateColorAsState(art?.base ?: Color(0xFF1C1C1E), tween(600), label = "base")
     val glow by animateColorAsState(art?.accent ?: MaterialTheme.colorScheme.primary, tween(600), label = "glow")
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var drag by remember { mutableStateOf<Float?>(null) }
     val dur = maxOf(vm.duration, 1L).toFloat()
+    val slabShape = remember { RoundedCornerShape(32.dp) }
+    val slabBrush = remember { Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.07f))) }
 
     Box(Modifier.fillMaxSize().background(base)) {
+        if (!blurOk) {
+            AsyncImage(
+                model = ImageRequest.Builder(ctx).data(vm.nowArt).size(20).build(),
+                contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         AsyncImage(
             model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().graphicsLayer {
-                scaleX = 1.25f
-                scaleY = 1.25f
-                val r = 140f * progress()
-                if (Build.VERSION.SDK_INT >= 31 && r > 0.5f) renderEffect = BlurEffect(r, r, TileMode.Clamp)
+                val clear = clearOf(progress())
+                val s = 1.25f - 0.25f * clear
+                scaleX = s
+                scaleY = s
+                if (blurOk) {
+                    val r = 120f * (1f - clear)
+                    if (r > 0.5f) renderEffect = BlurEffect(r, r, TileMode.Clamp)
+                } else {
+                    alpha = clear
+                }
             },
         )
         Box(
             Modifier.fillMaxSize()
-                .graphicsLayer { alpha = 0.3f + 0.7f * progress() }
+                .graphicsLayer { alpha = 0.25f + 0.75f * (1f - clearOf(progress())) }
                 .background(Brush.verticalGradient(listOf(base.copy(alpha = 0.50f), Color.Black.copy(alpha = 0.78f)))),
         )
         CompositionLocalProvider(LocalContentColor provides Color.White) {
-            Column(
-                Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            Box(
+                Modifier.fillMaxSize().systemBarsPadding().padding(10.dp)
+                    .graphicsLayer { alpha = ((progress() - 0.5f) * 2f).coerceIn(0f, 1f) }
+                    .clip(slabShape)
+                    .background(slabBrush),
             ) {
-                Box(
-                    Modifier.fillMaxWidth().height(36.dp).clickable { vm.showNow = false },
-                    contentAlignment = Alignment.Center,
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(Modifier.width(44.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.55f)))
-                }
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-                    val side = minOf(maxWidth, maxHeight)
-                    Box(Modifier.size(side)) {
-                        if (showLyrics) {
-                            LyricsPane(vm, Modifier.fillMaxSize())
-                        } else {
-                            AsyncImage(
-                                model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().shadow(20.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(PH),
-                            )
+                    Box(
+                        Modifier.fillMaxWidth().height(36.dp).clickable { vm.showNow = false },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.width(44.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.55f)))
+                    }
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                        val side = minOf(maxWidth, maxHeight)
+                        Box(Modifier.size(side)) {
+                            if (showLyrics) {
+                                LyricsPane(vm, Modifier.fillMaxSize())
+                            } else {
+                                AsyncImage(
+                                    model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(PH),
+                                )
+                            }
                         }
                     }
-                }
-                Column(Modifier.fillMaxWidth().padding(top = 10.dp).glass(28.dp).padding(horizontal = 18.dp, vertical = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(vm.nowTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(vm.nowArtist, fontSize = 16.sp, color = glow, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -236,11 +252,11 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                             )
                         }
                     }
-                }
-                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassChip(Icons.Filled.Speaker, "Output", false, glow, Modifier.weight(1f)) { vm.openOutput() }
-                    GlassChip(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.weight(1f)) { vm.showQueue = true }
-                    GlassChip(Icons.Filled.MusicNote, "Lyrics", showLyrics, glow, Modifier.weight(1f)) { showLyrics = !showLyrics }
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        PlayerAction(Icons.Filled.Speaker, "Output", false, glow, Modifier.weight(1f)) { vm.openOutput() }
+                        PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.weight(1f)) { vm.showQueue = true }
+                        PlayerAction(Icons.Filled.MusicNote, "Lyrics", showLyrics, glow, Modifier.weight(1f)) { showLyrics = !showLyrics }
+                    }
                 }
             }
         }
@@ -249,15 +265,13 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
 }
 
 @Composable
-private fun GlassChip(icon: ImageVector, label: String, active: Boolean, glow: Color, modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier.glass(20.dp).clickable { onClick() }.padding(vertical = 10.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+private fun PlayerAction(icon: ImageVector, label: String, active: Boolean, glow: Color, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).clickable { onClick() }.padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, label, tint = if (active) glow else Color.White, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, fontSize = 13.sp, color = if (active) glow else Color.White)
+        Icon(icon, label, tint = if (active) glow else Color.White, modifier = Modifier.size(24.dp))
+        Text(label, fontSize = 12.sp, color = if (active) glow else White70)
     }
 }
 
@@ -271,7 +285,6 @@ fun MiniPlayer(vm: MainVM) {
             .shadow(8.dp, shape)
             .clip(shape)
             .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.95f), tint.copy(alpha = 0.80f))))
-            .border(1.dp, Color.White.copy(alpha = 0.20f), shape)
             .clickable { vm.showNow = true }
             .pointerInput(Unit) {
                 detectVerticalDragGestures { _, dy -> if (dy < -10f) vm.showNow = true }
@@ -306,9 +319,8 @@ private fun LyricsPane(vm: MainVM, modifier: Modifier) {
     LaunchedEffect(idx) {
         if (idx >= 0) state.animateScrollToItem((idx - 2).coerceAtLeast(0))
     }
-    val shape = RoundedCornerShape(24.dp)
     Box(
-        modifier.clip(shape).background(Color.Black.copy(alpha = 0.35f)).border(1.dp, Color.White.copy(alpha = 0.20f), shape),
+        modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.28f)),
         contentAlignment = Alignment.Center,
     ) {
         if (lines.isEmpty()) {

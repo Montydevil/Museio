@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -25,6 +24,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -50,6 +50,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -532,28 +533,42 @@ fun AlbumCard(a: AlbumLite, onClick: () -> Unit) {
 }
 
 @Composable
-fun TrackCard(t: TrackLite, onClick: () -> Unit) {
-    Column(Modifier.width(140.dp).clickable { onClick() }) {
-        AsyncImage(
-            model = t.cover, contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.size(140.dp).clip(RoundedCornerShape(8.dp)).background(Placeholder),
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
-        Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun MixCover(covers: List<String>, size: Dp, radius: Dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(radius)).background(Placeholder), contentAlignment = Alignment.Center) {
+        if (covers.size >= 4) {
+            Column(Modifier.fillMaxSize()) {
+                for (r in 0..1) {
+                    Row(Modifier.weight(1f).fillMaxWidth()) {
+                        for (c in 0..1) {
+                            AsyncImage(
+                                model = covers[r * 2 + c], contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (covers.isNotEmpty()) {
+            AsyncImage(
+                model = covers[0], contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(Icons.Filled.MusicNote, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(size / 3))
+        }
     }
 }
 
 @Composable
-fun PlaylistCard(p: PlaylistLite, onClick: () -> Unit) {
+fun MixCard(name: String, count: Int, covers: List<String>, onClick: () -> Unit) {
     Column(Modifier.width(140.dp).clickable { onClick() }) {
-        AsyncImage(
-            model = p.cover, contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.size(140.dp).clip(RoundedCornerShape(8.dp)).background(Placeholder),
-        )
+        MixCover(covers, 140.dp, 8.dp)
         Spacer(Modifier.height(6.dp))
-        Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
-        Text("${p.count} tracks", maxLines = 1, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+        Text(
+            if (count > 0) "$count tracks" else "Playlist",
+            maxLines = 1, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -586,32 +601,8 @@ fun SectionHeader(title: String, trailing: String? = null, onTrailing: () -> Uni
     }
 }
 
-private fun LazyListScope.trackSection(
-    title: String,
-    tracks: List<TrackLite>,
-    emptyText: String,
-    trailing: String? = null,
-    onTrailing: () -> Unit = {},
-    onPlay: (Int) -> Unit,
-) {
-    item {
-        Column(Modifier.fillMaxWidth()) {
-            SectionHeader(title, trailing, onTrailing)
-            if (tracks.isEmpty()) {
-                if (emptyText.isNotEmpty()) {
-                    Text(
-                        emptyText, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                }
-            } else {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    itemsIndexed(tracks) { i, t -> TrackCard(t) { onPlay(i) } }
-                }
-            }
-        }
-    }
-}
+private fun mix(id: String, name: String, tracks: List<TrackLite>): PlaylistFull =
+    PlaylistFull(PlaylistLite(id, name, tracks.firstOrNull()?.cover.orEmpty(), tracks.size), tracks)
 
 @Composable
 fun HomeScreen(vm: MainVM) {
@@ -619,6 +610,11 @@ fun HomeScreen(vm: MainVM) {
         listOf("Downloaded" to vm.dl.albums.map { it.info }).filter { it.second.isNotEmpty() }
     } else {
         listOf("Recently Added" to vm.recent, "Discover" to vm.discover).filter { it.second.isNotEmpty() }
+    }
+    val mixes = buildList {
+        add(mix("mix:reco", "Recommended for You", vm.recommended))
+        add(mix("mix:global", "Trending - Global", vm.trendGlobal))
+        if (vm.country.isNotEmpty()) add(mix("mix:local", "Trending - ${Charts.countryName(vm.country)}", vm.trendLocal))
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { Text("Listen Now", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
@@ -628,35 +624,14 @@ fun HomeScreen(vm: MainVM) {
         if (vm.status.isNotEmpty()) {
             item { Text(vm.status, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         }
-        trackSection(
-            title = "Recommended for You",
-            tracks = vm.recommended,
-            emptyText = if (vm.recoLoading) "Building your mix..." else "Play some music and your mix will appear here.",
-            trailing = "Refresh",
-            onTrailing = { vm.loadRecommended(true) },
-            onPlay = { vm.playList(vm.recommended, it) },
-        )
-        trackSection(
-            title = "Trending - Global",
-            tracks = vm.trendGlobal,
-            emptyText = if (vm.trendLoading && vm.trendGlobalMsg.isEmpty()) "Loading..." else vm.trendGlobalMsg,
-            onPlay = { vm.playList(vm.trendGlobal, it) },
-        )
-        if (vm.country.isNotEmpty()) {
-            trackSection(
-                title = "Trending - ${Charts.countryName(vm.country)}",
-                tracks = vm.trendLocal,
-                emptyText = if (vm.trendLoading && vm.trendLocalMsg.isEmpty()) "Loading..." else vm.trendLocalMsg,
-                onPlay = { vm.playList(vm.trendLocal, it) },
-            )
-        }
-        if (vm.playlists.isNotEmpty()) {
-            item {
-                Column(Modifier.fillMaxWidth()) {
-                    SectionHeader("Playlists")
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(vm.playlists) { p -> PlaylistCard(p) { vm.openPlaylist(p) } }
+        item {
+            Column(Modifier.fillMaxWidth()) {
+                SectionHeader("Playlists")
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(mixes) { m ->
+                        MixCard(m.info.name, m.tracks.size, m.tracks.map { it.cover }.distinct().take(4)) { vm.playlist = m }
                     }
+                    items(vm.playlists) { p -> MixCard(p.name, p.count, listOf(p.cover)) { vm.openPlaylist(p) } }
                 }
             }
         }
@@ -775,25 +750,38 @@ fun WideButton(label: String, icon: ImageVector, enabled: Boolean, onClick: () -
 
 @Composable
 fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
+    val tracks = when (p.info.id) {
+        "mix:reco" -> vm.recommended
+        "mix:global" -> vm.trendGlobal
+        "mix:local" -> vm.trendLocal
+        else -> p.tracks
+    }
+    val note = when (p.info.id) {
+        "mix:reco" -> if (vm.recoLoading) "Building your mix..." else "Play some music and your mix will fill up here."
+        "mix:global" -> if (vm.trendLoading && vm.trendGlobalMsg.isEmpty()) "Loading..." else vm.trendGlobalMsg
+        "mix:local" -> if (vm.trendLoading && vm.trendLocalMsg.isEmpty()) "Loading..." else vm.trendLocalMsg
+        else -> ""
+    }
+    val covers = if (p.info.id.startsWith("mix:")) tracks.map { it.cover }.distinct().take(4) else listOf(p.info.cover)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth()) {
                     IconButton(onClick = { vm.playlist = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
                 }
-                AsyncImage(
-                    model = p.info.cover, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(220.dp).shadow(12.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(Placeholder),
-                )
+                MixCover(covers, 220.dp, 10.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(p.info.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                Text("${p.tracks.size} tracks", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${tracks.size} tracks", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PillButton("Play", Icons.Filled.PlayArrow) { vm.playList(p.tracks, 0) }
+                    PillButton("Play", Icons.Filled.PlayArrow) { vm.playList(tracks, 0) }
                     PillButton("Shuffle", Icons.Filled.Shuffle) {
-                        if (p.tracks.isNotEmpty()) vm.playList(p.tracks, p.tracks.indices.random(), true)
+                        if (tracks.isNotEmpty()) vm.playList(tracks, tracks.indices.random(), true)
                     }
+                }
+                if (p.info.id == "mix:reco") {
+                    TextButton(onClick = { vm.loadRecommended(true) }) { Text("Refresh mix", color = acc) }
                 }
                 if (vm.status.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
@@ -801,12 +789,17 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
                 }
             }
         }
-        if (p.tracks.isEmpty()) {
-            item { Text("This playlist is empty.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+        if (tracks.isEmpty()) {
+            item {
+                Text(
+                    note.ifEmpty { "This playlist is empty." },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
+                )
+            }
         }
-        itemsIndexed(p.tracks) { i, t ->
+        itemsIndexed(tracks) { i, t ->
             val on = vm.nowId == t.id
-            Row(Modifier.fillMaxWidth().clickable { vm.playList(p.tracks, i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clickable { vm.playList(tracks, i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${i + 1}", modifier = Modifier.width(32.dp), color = if (on) acc else MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(Modifier.weight(1f)) {
                     Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
