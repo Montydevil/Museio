@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -21,6 +22,7 @@ import kotlinx.coroutines.launch
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var exo: ExoPlayer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastArt = "\u0000"
 
@@ -39,12 +41,33 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .build()
+        exo = player
         player.addListener(object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) {
                 pushWidget(p)
             }
+
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                val item = oldPosition.mediaItem ?: return
+                if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex) return
+                val listened = when (reason) {
+                    Player.DISCONTINUITY_REASON_AUTO_TRANSITION -> true
+                    Player.DISCONTINUITY_REASON_SKIP, Player.DISCONTINUITY_REASON_SEEK -> oldPosition.positionMs >= 30_000L
+                    else -> return
+                }
+                note(item, listened)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) exo?.currentMediaItem?.let { note(it, true) }
+            }
         })
         session = MediaSession.Builder(this, player).build()
+    }
+
+    private fun note(item: MediaItem, listened: Boolean) {
+        val md = item.mediaMetadata
+        Taste.record(applicationContext, item.mediaId, md.title?.toString().orEmpty(), md.artist?.toString().orEmpty(), listened)
     }
 
     private fun pushWidget(p: Player) {
@@ -87,6 +110,7 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         session = null
+        exo = null
         super.onDestroy()
     }
 }

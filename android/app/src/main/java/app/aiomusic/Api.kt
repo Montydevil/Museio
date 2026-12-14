@@ -16,6 +16,21 @@ data class TrackInfo(val id: String, val number: Int, val disc: Int, val title: 
 data class AlbumFull(val info: AlbumLite, val tracks: List<TrackInfo>)
 data class Login(val server: String, val userId: String, val token: String, val userName: String)
 
+data class TrackLite(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val albumId: String,
+    val cover: String,
+    val lengthMs: Long?,
+    val genres: List<String>,
+    val artistIds: List<String>,
+)
+
+data class PlaylistLite(val id: String, val name: String, val cover: String, val count: Int)
+data class PlaylistFull(val info: PlaylistLite, val tracks: List<TrackLite>)
+
 class HttpError(val code: Int, msg: String) : IOException(msg)
 
 private const val Q = '"'
@@ -53,7 +68,7 @@ fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
 fun authValue(deviceId: String, token: String?): String {
     val t = if (token != null) "Token=$Q$token$Q, " else ""
-    return "MediaBrowser ${t}Client=${Q}Museio$Q, Device=${Q}Android$Q, DeviceId=$Q$deviceId$Q, Version=${Q}0.3.0$Q"
+    return "MediaBrowser ${t}Client=${Q}Museio$Q, Device=${Q}Android$Q, DeviceId=$Q$deviceId$Q, Version=${Q}0.5.0$Q"
 }
 
 fun normalizeServer(input: String): String {
@@ -106,6 +121,32 @@ class Jelly(private val l: Login, private val deviceId: String) {
         return AlbumLite(id, o.optString("Name"), artist, if (y > 0) y.toString() else "", img(id))
     }
 
+    private fun track(o: JSONObject): TrackLite {
+        val id = o.getString("Id")
+        val names = o.optJSONArray("Artists")
+        val artist = if (names != null && names.length() > 0) {
+            (0 until names.length()).joinToString(", ") { names.getString(it) }
+        } else {
+            o.optString("AlbumArtist")
+        }
+        val albumId = o.optString("AlbumId").ifBlank { id }
+        val g = o.optJSONArray("Genres")
+        val genres = if (g == null) emptyList() else (0 until g.length()).map { g.getString(it) }
+        val ai = o.optJSONArray("ArtistItems")
+        val artistIds = if (ai == null) emptyList() else (0 until ai.length()).map { ai.getJSONObject(it).optString("Id") }.filter { it.isNotBlank() }
+        return TrackLite(
+            id,
+            o.optString("Name"),
+            artist,
+            o.optString("Album"),
+            albumId,
+            img(albumId),
+            if (o.has("RunTimeTicks")) o.optLong("RunTimeTicks") / 10000 else null,
+            genres,
+            artistIds,
+        )
+    }
+
     private val albumQ = "IncludeItemTypes=MusicAlbum&Recursive=true&ImageTypeLimit=1&EnableImageTypes=Primary"
 
     suspend fun recent(): List<AlbumLite> = items("$albumQ&SortBy=DateCreated&SortOrder=Descending&Limit=30").map { album(it) }
@@ -116,6 +157,19 @@ class Jelly(private val l: Login, private val deviceId: String) {
         items("$albumQ&SortBy=SortName&SortOrder=Ascending&StartIndex=$start&Limit=$limit").map { album(it) }
 
     suspend fun search(q: String): List<AlbumLite> = items("$albumQ&SearchTerm=${enc(q)}&Limit=50").map { album(it) }
+
+    suspend fun tracksQuery(params: String): List<TrackLite> =
+        items("IncludeItemTypes=Audio&Recursive=true&Fields=Genres&$params").map { track(it) }
+
+    suspend fun playlists(): List<PlaylistLite> =
+        items("IncludeItemTypes=Playlist&Recursive=true&SortBy=SortName&SortOrder=Ascending&Fields=ChildCount")
+            .filter { o -> o.optString("MediaType").let { it.isEmpty() || it == "Audio" } }
+            .map { PlaylistLite(it.getString("Id"), it.optString("Name"), img(it.getString("Id")), it.optInt("ChildCount", 0)) }
+
+    suspend fun playlistTracks(id: String): List<TrackLite> {
+        val a = send(get("/Playlists/$id/Items?userId=${l.userId}&Fields=Genres")).optJSONArray("Items") ?: return emptyList()
+        return (0 until a.length()).map { track(a.getJSONObject(it)) }
+    }
 
     suspend fun tracks(a: AlbumLite): AlbumFull {
         val list = items("ParentId=${a.id}&IncludeItemTypes=Audio&Recursive=true&SortBy=ParentIndexNumber,IndexNumber,SortName&SortOrder=Ascending")
