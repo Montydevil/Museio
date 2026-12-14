@@ -2,6 +2,7 @@ package app.aiomusic
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -37,6 +39,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -131,53 +137,204 @@ fun AppRoot(vm: MainVM) {
 }
 
 @Composable
+fun MuseioLogo(width: Dp) {
+    Canvas(Modifier.size(width, width * (532f / 620f))) {
+        val s = size.width / 620f
+        val brush = Brush.horizontalGradient(listOf(Color(0xFFAA5CC3), Color(0xFF00A4DC)), startX = 0f, endX = size.width)
+        val bars = listOf(
+            floatArrayOf(202.5f, 358.5f, 307f),
+            floatArrayOf(335.5f, 246f, 532f),
+            floatArrayOf(468.5f, 327.5f, 369f),
+            floatArrayOf(601.5f, 246f, 532f),
+            floatArrayOf(734.5f, 358.5f, 307f),
+        )
+        for (b in bars) {
+            drawRoundRect(
+                brush = brush,
+                topLeft = Offset((b[0] - 202f) * s, (b[1] - 246f) * s),
+                size = Size(87f * s, b[2] * s),
+                cornerRadius = CornerRadius(43.5f * s, 43.5f * s),
+            )
+        }
+    }
+}
+
+@Composable
 fun LoginScreen(vm: MainVM) {
-    var server by remember { mutableStateOf(vm.store.server) }
+    var url by rememberSaveable { mutableStateOf(vm.store.server) }
+    var server by remember { mutableStateOf<ServerInfo?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var urlError by remember { mutableStateOf("") }
+    var qc by remember { mutableStateOf<QcSession?>(null) }
+    var qcMsg by remember { mutableStateOf("") }
+    var showPw by remember { mutableStateOf(false) }
     var user by remember { mutableStateOf(vm.store.userName) }
     var pass by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
-        Spacer(Modifier.height(32.dp))
-        Text("Museio", fontSize = 34.sp, fontWeight = FontWeight.Bold)
-        Text("Sign in to your Jellyfin server", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(20.dp))
-        OutlinedTextField(
-            value = server, onValueChange = { server = it },
-            label = { Text("Jellyfin server") },
-            placeholder = { Text("http://192.168.1.10:8096") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = user, onValueChange = { user = it },
-            label = { Text("Username") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = pass, onValueChange = { pass = it },
-            label = { Text("Password") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { vm.signIn(server, user, pass) }),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(16.dp))
-        Button(
-            onClick = { vm.signIn(server, user, pass) },
-            enabled = !vm.busy && server.isNotBlank() && user.isNotBlank(),
-            colors = ButtonDefaults.buttonColors(containerColor = acc, contentColor = MaterialTheme.colorScheme.onPrimary),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-        ) { Text(if (vm.busy) "Signing in..." else "Sign in", fontWeight = FontWeight.SemiBold) }
-        if (vm.error.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Text(vm.error, color = MaterialTheme.colorScheme.error)
+    val scope = rememberCoroutineScope()
+
+    fun verify() {
+        if (checking) return
+        checking = true
+        urlError = ""
+        vm.error = ""
+        scope.launch {
+            try {
+                val info = Connect.verify(url)
+                url = info.url
+                server = info
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                urlError = e.message ?: "Could not connect"
+            } finally {
+                checking = false
+            }
         }
+    }
+
+    LaunchedEffect(server) {
+        val s = server
+        qc = null
+        qcMsg = ""
+        if (s == null) return@LaunchedEffect
+        try {
+            if (!Connect.qcEnabled(s.url)) {
+                qcMsg = "Quick Connect is turned off on this server."
+                return@LaunchedEffect
+            }
+            while (true) {
+                val sess = Connect.qcInitiate(s.url, vm.store.deviceId)
+                qc = sess
+                var tries = 0
+                while (tries < 290) {
+                    delay(2000)
+                    tries++
+                    val ok = try {
+                        Connect.qcPoll(s.url, sess.secret, vm.store.deviceId)
+                    } catch (e: HttpError) {
+                        if (e.code in 400..404) break else throw e
+                    }
+                    if (ok) {
+                        vm.signIn(s.url, "quickconnect", QC_MARK + sess.secret)
+                        delay(600)
+                        while (vm.busy) delay(300)
+                        break
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logs.w("connect", "Quick Connect stopped: ${e.message}")
+            qc = null
+            qcMsg = "Quick Connect is not available right now."
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(40.dp))
+        MuseioLogo(130.dp)
+        Spacer(Modifier.height(14.dp))
+        Text("Museio", fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        Text("Version ${vm.appVersion}", fontSize = 13.sp)
+        Spacer(Modifier.height(32.dp))
+
+        val s = server
+        if (s == null) {
+            OutlinedTextField(
+                value = url, onValueChange = { url = it; urlError = "" },
+                label = { Text("Jellyfin server") },
+                placeholder = { Text("jellyfin.example.com") },
+                supportingText = { Text("HTTPS is used unless you type http://") },
+                singleLine = true,
+                isError = urlError.isNotEmpty(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { verify() }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = { verify() },
+                enabled = !checking && url.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = acc, contentColor = MaterialTheme.colorScheme.onPrimary),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+            ) { Text(if (checking) "Checking server..." else "Continue", fontWeight = FontWeight.SemiBold) }
+            if (urlError.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Text(urlError, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+            }
+        } else {
+            Text(s.name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("${s.url}  -  Jellyfin ${s.version}", fontSize = 13.sp, textAlign = TextAlign.Center)
+            TextButton(onClick = { server = null; showPw = false; vm.error = "" }) { Text("Change server", color = acc) }
+            Spacer(Modifier.height(16.dp))
+
+            Text("Quick Connect code", fontSize = 15.sp)
+            Spacer(Modifier.height(8.dp))
+            val sess = qc
+            if (sess != null) {
+                Text(
+                    sess.code, fontSize = 44.sp, fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace, letterSpacing = 8.sp, color = acc,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "On a device already signed in to Jellyfin, open Quick Connect and enter this code.",
+                    fontSize = 13.sp, textAlign = TextAlign.Center,
+                )
+            } else if (qcMsg.isNotEmpty()) {
+                Text(qcMsg, textAlign = TextAlign.Center)
+            } else {
+                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp, color = acc)
+            }
+
+            Spacer(Modifier.height(32.dp))
+            Text("or use username and password to login", fontSize = 15.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.size(56.dp).clip(CircleShape).background(acc).clickable { showPw = !showPw },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(if (showPw) Icons.Filled.Close else Icons.Filled.Add, "Use username and password", tint = Color.White, modifier = Modifier.size(30.dp))
+            }
+            if (showPw) {
+                Spacer(Modifier.height(16.dp))
+                OutlinedTextField(
+                    value = user, onValueChange = { user = it },
+                    label = { Text("Username") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = pass, onValueChange = { pass = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { vm.signIn(s.url, user, pass) }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = { vm.signIn(s.url, user, pass) },
+                    enabled = !vm.busy && user.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = acc, contentColor = MaterialTheme.colorScheme.onPrimary),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                ) { Text(if (vm.busy) "Signing in..." else "Sign in", fontWeight = FontWeight.SemiBold) }
+            }
+            if (vm.error.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Text(vm.error, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+            }
+        }
+        Spacer(Modifier.height(32.dp))
     }
 }
 

@@ -35,6 +35,8 @@ class HttpError(val code: Int, msg: String) : IOException(msg)
 
 private const val Q = '"'
 
+const val QC_MARK = "\u0000qc:"
+
 private val http = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(60, TimeUnit.SECONDS)
@@ -73,28 +75,37 @@ fun authValue(deviceId: String, token: String?): String {
 
 fun normalizeServer(input: String): String {
     var s = input.trim().trimEnd('/')
-    if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://$s"
+    if (!s.startsWith("http://", ignoreCase = true) && !s.startsWith("https://", ignoreCase = true)) s = "https://$s"
     return s
 }
 
 suspend fun jellyfinLogin(serverInput: String, user: String, pass: String, deviceId: String): Login {
     val server = normalizeServer(serverInput)
+    val quick = pass.startsWith(QC_MARK)
     try {
         send(Request.Builder().url("$server/System/Info/Public").build())
     } catch (e: HttpError) {
         throw IOException("That does not look like a Jellyfin server (HTTP ${e.code})")
     }
-    val body = JSONObject().put("Username", user).put("Pw", pass).toString().toRequestBody("application/json".toMediaType())
+    val json = if (quick) {
+        JSONObject().put("Secret", pass.removePrefix(QC_MARK))
+    } else {
+        JSONObject().put("Username", user).put("Pw", pass)
+    }
+    val body = json.toString().toRequestBody("application/json".toMediaType())
+    val path = if (quick) "/Users/AuthenticateWithQuickConnect" else "/Users/AuthenticateByName"
     val r = try {
         send(
             Request.Builder()
-                .url("$server/Users/AuthenticateByName")
+                .url("$server$path")
                 .header("Authorization", authValue(deviceId, null))
                 .post(body)
                 .build(),
         )
     } catch (e: HttpError) {
-        if (e.code == 401 || e.code == 400) throw IOException("Wrong username or password")
+        if (e.code == 401 || e.code == 400) {
+            throw IOException(if (quick) "Quick Connect was not approved" else "Wrong username or password")
+        }
         throw e
     }
     val u = r.getJSONObject("User")

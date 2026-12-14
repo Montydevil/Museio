@@ -4,8 +4,10 @@ import android.content.Context
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -61,22 +63,30 @@ private fun custom(a: Color, dark: Boolean): ColorScheme =
         darkColorScheme(
             primary = a, onPrimary = Color.White, background = Color.Black, surface = Color(0xFF1C1C1E),
             onBackground = Color.White, onSurface = Color.White,
-            surfaceVariant = Color(0xFF2C2C2E), onSurfaceVariant = Color(0xFF9A9AA0),
+            surfaceVariant = Color(0xFF2C2C2E), onSurfaceVariant = Color.White,
         )
     } else {
         lightColorScheme(
             primary = a, onPrimary = Color.White, background = Color.White, surface = Color.White,
             onBackground = Color.Black, onSurface = Color.Black,
-            surfaceVariant = Color(0xFFF2F2F7), onSurfaceVariant = Color(0xFF6D6D72),
+            surfaceVariant = Color(0xFFF2F2F7), onSurfaceVariant = Color.Black,
         )
     }
 
+private fun plainText(s: ColorScheme, dark: Boolean): ColorScheme {
+    val t = if (dark) Color.White else Color.Black
+    return s.copy(
+        onBackground = t, onSurface = t, onSurfaceVariant = t,
+        onPrimaryContainer = t, onSecondaryContainer = t, onTertiaryContainer = t,
+    )
+}
+
 fun schemeFor(ctx: Context, dark: Boolean, palette: String): ColorScheme {
     if (palette == "dynamic" && Build.VERSION.SDK_INT >= 31) {
-        return if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        return plainText(if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx), dark)
     }
     val a = Palettes.firstOrNull { it.id == palette && it.color != Color.Unspecified }?.color ?: Accent
-    return custom(a, dark)
+    return plainText(custom(a, dark), dark)
 }
 
 fun swatchBrush(ctx: Context, o: PaletteOption): Brush {
@@ -99,7 +109,10 @@ fun AppTheme(content: @Composable () -> Unit) {
         "dark" -> true
         else -> isSystemInDarkTheme()
     }
-    MaterialTheme(colorScheme = schemeFor(ctx, dark, ThemeState.palette), content = content)
+    val scheme = schemeFor(ctx, dark, ThemeState.palette)
+    MaterialTheme(colorScheme = scheme) {
+        Surface(Modifier.fillMaxSize(), color = scheme.background, contentColor = scheme.onBackground, content = content)
+    }
 }
 
 data class ArtColors(val base: Color, val accent: Color)
