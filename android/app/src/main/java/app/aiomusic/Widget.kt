@@ -1,11 +1,6 @@
 package app.aiomusic
 
-import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -15,12 +10,13 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.net.Uri
-import android.os.Bundle
-import android.view.View
-import android.widget.RemoteViews
 import androidx.core.graphics.ColorUtils
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -77,6 +73,8 @@ object ArtLoader {
 }
 
 object WidgetData {
+    private const val MAX_RECENTS = 9
+
     private fun p(ctx: Context) = ctx.getSharedPreferences("museio_widget", Context.MODE_PRIVATE)
 
     fun title(ctx: Context): String = p(ctx).getString("title", "") ?: ""
@@ -116,7 +114,7 @@ object WidgetData {
                 recentFile(ctx, info.id).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
             val old = recents(ctx)
-            val list = (listOf(RecentAlbum(info.id, info.title, info.artist)) + old.filter { it.id != info.id }).take(4)
+            val list = (listOf(RecentAlbum(info.id, info.title, info.artist)) + old.filter { it.id != info.id }).take(MAX_RECENTS)
             old.filter { o -> list.none { it.id == o.id } }.forEach { recentFile(ctx, it.id).delete() }
             val arr = JSONArray()
             list.forEach {
@@ -128,98 +126,21 @@ object WidgetData {
     }
 }
 
-class MuseioWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        render(context)
-    }
-
-    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
-        render(context)
-    }
+class MuseioWidget : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = MuseioGlanceWidget()
 
     companion object {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
         fun render(ctx: Context) {
             val app = ctx.applicationContext
-            CoroutineScope(Dispatchers.IO).launch {
+            scope.launch {
                 try {
-                    draw(app)
+                    MuseioWidgetStore.refresh(app)
+                    MuseioGlanceWidget().updateAll(app)
                 } catch (e: Exception) {
                     Logs.w("widget", "Draw failed: ${e.message}")
                 }
-            }
-        }
-
-        private fun layoutFor(o: Bundle): Int {
-            val w = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
-            val h = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
-            val narrow = w < 180
-            return when {
-                h < 90 -> R.layout.widget_compact
-                narrow && h >= 300 -> R.layout.widget_square_xl
-                narrow && h >= 210 -> R.layout.widget_square_l
-                narrow -> R.layout.widget_square
-                h >= 290 -> R.layout.widget_full_xl
-                h >= 180 -> R.layout.widget_full_l
-                else -> R.layout.widget_full
-            }
-        }
-
-        private fun hasRecents(layout: Int): Boolean =
-            layout == R.layout.widget_full || layout == R.layout.widget_full_l || layout == R.layout.widget_full_xl
-
-        private fun control(ctx: Context, action: String, code: Int): PendingIntent {
-            val i = Intent(ctx, PlaybackService::class.java).setAction(action)
-            return PendingIntent.getService(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
-
-        private fun open(ctx: Context, albumId: String?, code: Int): PendingIntent {
-            val i = Intent(ctx, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            if (albumId != null) i.putExtra("album_id", albumId)
-            return PendingIntent.getActivity(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
-
-        private fun draw(ctx: Context) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, MuseioWidget::class.java))
-            if (ids.isEmpty()) return
-            val title = WidgetData.title(ctx)
-            val artist = WidgetData.artist(ctx)
-            val playing = WidgetData.playing(ctx)
-            val color = WidgetData.color(ctx)
-            val artFile = WidgetData.artFile(ctx)
-            val art = if (artFile.exists()) BitmapFactory.decodeFile(artFile.path)?.let { ArtLoader.rounded(it, 16f) } else null
-            val recents = WidgetData.recents(ctx).map { r ->
-                val f = WidgetData.recentFile(ctx, r.id)
-                val b = if (f.exists()) BitmapFactory.decodeFile(f.path)?.let { ArtLoader.rounded(it, 10f) } else null
-                Pair(r, b)
-            }
-            for (id in ids) {
-                val layout = layoutFor(mgr.getAppWidgetOptions(id))
-                val rv = RemoteViews(ctx.packageName, layout)
-                rv.setInt(R.id.wbg, "setColorFilter", color)
-                rv.setTextViewText(R.id.wtitle, title.ifEmpty { "Museio" })
-                rv.setTextViewText(R.id.wartist, if (title.isEmpty()) "Nothing playing" else artist)
-                if (art != null) rv.setImageViewBitmap(R.id.wart, art) else rv.setImageViewResource(R.id.wart, R.mipmap.ic_launcher)
-                rv.setImageViewResource(R.id.wplay, if (playing) R.drawable.ic_w_pause else R.drawable.ic_w_play)
-                rv.setOnClickPendingIntent(R.id.wplay, control(ctx, PlaybackService.ACTION_PLAY_PAUSE, 1))
-                rv.setOnClickPendingIntent(R.id.wnext, control(ctx, PlaybackService.ACTION_NEXT, 2))
-                rv.setOnClickPendingIntent(R.id.wprev, control(ctx, PlaybackService.ACTION_PREV, 3))
-                rv.setOnClickPendingIntent(R.id.wroot, open(ctx, null, 4))
-                if (hasRecents(layout)) {
-                    val slots = listOf(R.id.wr0, R.id.wr1, R.id.wr2, R.id.wr3)
-                    for (i in slots.indices) {
-                        val item = recents.getOrNull(i)
-                        if (item == null) {
-                            rv.setViewVisibility(slots[i], View.INVISIBLE)
-                        } else {
-                            rv.setViewVisibility(slots[i], View.VISIBLE)
-                            if (item.second != null) rv.setImageViewBitmap(slots[i], item.second) else rv.setImageViewResource(slots[i], R.mipmap.ic_launcher)
-                            rv.setOnClickPendingIntent(slots[i], open(ctx, item.first.id, 10 + i))
-                        }
-                    }
-                }
-                mgr.updateAppWidget(id, rv)
             }
         }
     }
