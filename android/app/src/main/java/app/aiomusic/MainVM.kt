@@ -445,6 +445,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         loadRecommended(true)
     }
 
+    @JvmName("chooseCountry")
     fun setCountry(code: String) {
         val ctx = getApplication<Application>()
         val old = country
