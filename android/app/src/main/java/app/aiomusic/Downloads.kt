@@ -22,6 +22,8 @@ import java.util.concurrent.TimeUnit
 
 data class DlAlbum(val info: AlbumLite, val tracks: List<TrackInfo>)
 
+enum class DlFormat { FLAC, OPUS }
+
 class Downloads(ctx: Context) {
     private val dir = File(ctx.filesDir, "downloads").apply { mkdirs() }
     private val indexFile = File(dir, "index.json")
@@ -34,6 +36,10 @@ class Downloads(ctx: Context) {
     var albums by mutableStateOf<List<DlAlbum>>(emptyList())
     val files = mutableStateMapOf<String, String>()
     val progress = mutableStateMapOf<String, Float>()
+
+    var batchTotal by mutableStateOf(0)
+    var batchDone by mutableStateOf(0)
+    val busy: Boolean get() = batchTotal > 0
 
     init {
         load()
@@ -104,6 +110,8 @@ class Downloads(ctx: Context) {
 
     fun sizeBytes(): Long = files.values.sumOf { File(dir, it).length() }
 
+    fun isDownloaded(id: String): Boolean = files.containsKey(id)
+
     private fun extOf(disposition: String?, type: String?): String {
         val name = disposition?.let { Regex("filename[*]?=(?:UTF-8'')?\"?([^\";]+)").find(it)?.groupValues?.get(1) }
         val fromName = name?.substringAfterLast('.', "")?.filter { it.isLetterOrDigit() }?.lowercase().orEmpty()
@@ -139,11 +147,11 @@ class Downloads(ctx: Context) {
         }
     }
 
-    private suspend fun fetch(j: Jelly, t: TrackInfo): String = withContext(Dispatchers.IO) {
+    private suspend fun fetch(url: String, t: TrackInfo): String = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
         val part = File(dir, "${t.id}.part")
         try {
-            client.newCall(Request.Builder().url(j.originalUrl(t.id)).build()).execute().use { r ->
+            client.newCall(Request.Builder().url(url).build()).execute().use { r ->
                 if (!r.isSuccessful) throw HttpError(r.code, "HTTP ${r.code}")
                 val ext = extOf(r.header("Content-Disposition"), r.header("Content-Type"))
                 val body = r.body ?: throw IOException("Empty response")
@@ -194,19 +202,34 @@ class Downloads(ctx: Context) {
         }
     }
 
-    suspend fun download(j: Jelly, a: AlbumFull, list: List<TrackInfo>) {
-        val todo = list.filter { !files.containsKey(it.id) && !progress.containsKey(it.id) }
-        if (todo.isEmpty()) return
+    private fun urlFor(j: Jelly, id: String, format: DlFormat, kbps: Int): String =
+        if (format == DlFormat.OPUS) j.streamUrl(id, true, kbps) else j.originalUrl(id)
+
+    private fun pending(id: String): Boolean = !files.containsKey(id) && !progress.containsKey(id)
+
+    private fun begin(count: Int) {
+        if (busy) throw IOException("Another download is still running")
+        batchDone = 0
+        batchTotal = count
+    }
+
+    private fun end() {
+        batchTotal = 0
+        batchDone = 0
+    }
+
+    private suspend fun runGroup(j: Jelly, info: AlbumLite, list: List<TrackInfo>, format: DlFormat, kbps: Int): Int {
+        val todo = list.filter { pending(it.id) }
+        if (todo.isEmpty()) return 0
         todo.forEach { progress[it.id] = 0f }
-        Logs.i("downloads", "Downloading ${todo.size} track(s) from ${a.info.title}")
         var failed = 0
         try {
-            val cover = saveCover(a.info)
+            val cover = saveCover(info)
             for (t in todo) {
                 try {
-                    val name = fetch(j, t)
-                    commit(a.info, cover, t, name)
-                    Logs.i("downloads", "Downloaded ${t.title}")
+                    val name = fetch(urlFor(j, t.id, format, kbps), t)
+                    commit(info, cover, t, name)
+                    Logs.i("downloads", "Downloaded ${t.title} (${format.name})")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -214,12 +237,48 @@ class Downloads(ctx: Context) {
                     Logs.e("downloads", "Failed ${t.title}: ${e.message}")
                 } finally {
                     progress.remove(t.id)
+                    batchDone++
                 }
             }
         } finally {
             todo.forEach { progress.remove(it.id) }
         }
-        if (failed > 0) throw IOException("$failed of ${todo.size} downloads failed. See Logs.")
+        return failed
+    }
+
+    suspend fun download(j: Jelly, a: AlbumFull, list: List<TrackInfo>, format: DlFormat = DlFormat.FLAC, kbps: Int = 128) {
+        val count = list.count { pending(it.id) }
+        if (count == 0) return
+        begin(count)
+        Logs.i("downloads", "Downloading $count track(s) from ${a.info.title} as ${format.name}")
+        var failed = 0
+        try {
+            failed = runGroup(j, a.info, list, format, kbps)
+        } finally {
+            end()
+        }
+        if (failed > 0) throw IOException("$failed of $count downloads failed. See Logs.")
+    }
+
+    suspend fun downloadTracks(j: Jelly, tracks: List<TrackLite>, format: DlFormat, kbps: Int) {
+        val fresh = tracks.distinctBy { it.id }.filter { pending(it.id) }
+        if (fresh.isEmpty()) return
+        begin(fresh.size)
+        Logs.i("downloads", "Downloading ${fresh.size} track(s) as ${format.name}")
+        var failed = 0
+        try {
+            for ((albumId, group) in fresh.groupBy { it.albumId }) {
+                val first = group.first()
+                val existing = albums.firstOrNull { it.info.id == albumId }
+                val info = existing?.info ?: AlbumLite(albumId, first.album.ifBlank { "Unknown album" }, first.artist, "", first.cover)
+                val base = existing?.tracks?.maxOfOrNull { it.number } ?: 0
+                val infos = group.mapIndexed { i, t -> TrackInfo(t.id, base + i + 1, 1, t.title, t.artist, t.lengthMs) }
+                failed += runGroup(j, info, infos, format, kbps)
+            }
+        } finally {
+            end()
+        }
+        if (failed > 0) throw IOException("$failed of ${fresh.size} downloads failed. See Logs.")
     }
 
     suspend fun removeAlbum(id: String) {
