@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -118,11 +117,6 @@ fun GlowToggle(icon: ImageVector, desc: String, on: Boolean, glow: Color, onClic
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, desc, tint = lerp(Color.White.copy(alpha = 0.42f), Color.White, a), modifier = Modifier.size(26.dp))
-        Box(
-            Modifier.align(Alignment.BottomCenter).size(5.dp)
-                .graphicsLayer { alpha = a }
-                .background(glow, androidx.compose.foundation.shape.CircleShape),
-        )
     }
 }
 

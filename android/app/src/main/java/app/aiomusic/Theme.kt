@@ -65,9 +65,9 @@ val acc: Color
 private fun custom(a: Color, dark: Boolean): ColorScheme =
     if (dark) {
         darkColorScheme(
-            primary = a, onPrimary = Color.White, background = Color.Black, surface = Color(0xFF1C1C1E),
+            primary = a, onPrimary = Color.White, background = Color(0xFF040405), surface = Color(0xFF0B0B0D),
             onBackground = Color.White, onSurface = Color.White,
-            surfaceVariant = Color(0xFF2C2C2E), onSurfaceVariant = Color.White,
+            surfaceVariant = Color(0xFF151517), onSurfaceVariant = Color.White,
         )
     } else {
         lightColorScheme(
@@ -85,12 +85,28 @@ private fun plainText(s: ColorScheme, dark: Boolean): ColorScheme {
     )
 }
 
+private fun deepen(s: ColorScheme, dark: Boolean): ColorScheme =
+    if (!dark) {
+        s
+    } else {
+        s.copy(
+            background = Color(0xFF040405),
+            surface = Color(0xFF0B0B0D),
+            surfaceVariant = Color(0xFF151517),
+            surfaceContainerLowest = Color(0xFF030304),
+            surfaceContainerLow = Color(0xFF09090B),
+            surfaceContainer = Color(0xFF0E0E10),
+            surfaceContainerHigh = Color(0xFF141416),
+            surfaceContainerHighest = Color(0xFF1A1A1D),
+        )
+    }
+
 fun schemeFor(ctx: Context, dark: Boolean, palette: String): ColorScheme {
     if (palette == "dynamic" && Build.VERSION.SDK_INT >= 31) {
-        return plainText(if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx), dark)
+        return deepen(plainText(if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx), dark), dark)
     }
     val a = Palettes.firstOrNull { it.id == palette && it.color != Color.Unspecified }?.color ?: Accent
-    return plainText(custom(a, dark), dark)
+    return deepen(plainText(custom(a, dark), dark), dark)
 }
 
 fun swatchBrush(ctx: Context, o: PaletteOption): Brush {
@@ -112,29 +128,41 @@ private val GlassShapes = Shapes(
     extraLarge = RoundedCornerShape(34.dp),
 )
 
+private fun washFor(tint: Color, dark: Boolean): Brush = Brush.verticalGradient(
+    listOf(
+        tint.copy(alpha = if (dark) 0.12f else 0.22f),
+        Color.Transparent,
+        tint.copy(alpha = if (dark) 0.05f else 0.10f),
+    ),
+)
+
+@Composable
+fun isAppDark(): Boolean = when (ThemeState.mode) {
+    "light" -> false
+    "dark" -> true
+    else -> isSystemInDarkTheme()
+}
+
+@Composable
+fun AppBackdrop(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val ctx = LocalContext.current
+    val dark = isAppDark()
+    val raw = schemeFor(ctx, dark, ThemeState.palette)
+    Box(modifier.background(raw.background).background(washFor(raw.primary, dark))) { content() }
+}
+
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     remember(ctx) { ThemeState.load(ctx) }
-    val dark = when (ThemeState.mode) {
-        "light" -> false
-        "dark" -> true
-        else -> isSystemInDarkTheme()
-    }
+    val dark = isAppDark()
     val raw = schemeFor(ctx, dark, ThemeState.palette)
     val scheme = raw.copy(
         background = Color.Transparent,
         surface = raw.surface.copy(alpha = 0.58f),
         surfaceVariant = raw.surfaceVariant.copy(alpha = 0.55f),
     )
-    val tint = raw.primary
-    val wash = Brush.verticalGradient(
-        listOf(
-            tint.copy(alpha = if (dark) 0.30f else 0.22f),
-            Color.Transparent,
-            tint.copy(alpha = if (dark) 0.14f else 0.10f),
-        ),
-    )
+    val wash = washFor(raw.primary, dark)
     MaterialTheme(colorScheme = scheme, shapes = GlassShapes) {
         Surface(Modifier.fillMaxSize(), color = Color.Transparent, contentColor = scheme.onBackground) {
             Box(Modifier.fillMaxSize().background(raw.background).background(wash)) { content() }
