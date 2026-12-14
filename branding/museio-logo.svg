@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="202" y1="0" x2="822" y2="0">
+      <stop offset="0" stop-color="#AA5CC3"/>
+      <stop offset="1" stop-color="#00A4DC"/>
+    </linearGradient>
+    <filter id="b" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="30"/>
+    </filter>
+    <g id="bars" fill="url(#g)">
+      <rect x="202.5" y="358.5" width="87" height="307" rx="43.5"/>
+      <rect x="335.5" y="246" width="87" height="532" rx="43.5"/>
+      <rect x="468.5" y="327.5" width="87" height="369" rx="43.5"/>
+      <rect x="601.5" y="246" width="87" height="532" rx="43.5"/>
+      <rect x="734.5" y="358.5" width="87" height="307" rx="43.5"/>
+    </g>
+  </defs>
+  <use xlink:href="#bars" filter="url(#b)" opacity="0.55"/>
+  <use xlink:href="#bars"/>
+</svg>

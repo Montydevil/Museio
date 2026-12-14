@@ -97,7 +97,7 @@ fun LoginScreen(vm: MainVM) {
     var pass by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Spacer(Modifier.height(32.dp))
-        Text("AIOMusic", fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        Text("Museio", fontSize = 34.sp, fontWeight = FontWeight.Bold)
         Text("Sign in to your Jellyfin server", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(20.dp))
         OutlinedTextField(
