@@ -40,7 +40,7 @@ fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
 fun authValue(deviceId: String, token: String?): String {
     val t = if (token != null) "Token=$Q$token$Q, " else ""
-    return "MediaBrowser ${t}Client=${Q}AIOMusic$Q, Device=${Q}Android$Q, DeviceId=$Q$deviceId$Q, Version=${Q}0.2.0$Q"
+    return "MediaBrowser ${t}Client=${Q}Museio$Q, Device=${Q}Android$Q, DeviceId=$Q$deviceId$Q, Version=${Q}0.2.0$Q"
 }
 
 fun normalizeServer(input: String): String {

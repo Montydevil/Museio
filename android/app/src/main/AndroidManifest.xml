@@ -8,7 +8,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="AIOMusic"
+        android:label="Museio"
         android:theme="@style/Theme.AIOMusic"
         android:usesCleartextTraffic="true">
 
