@@ -25,14 +25,27 @@ private val http = OkHttpClient.Builder()
     .readTimeout(60, TimeUnit.SECONDS)
     .build()
 
+fun redact(s: String): String = s.replace(Regex("api_key=[^&]+"), "api_key=***")
+
 private suspend fun send(req: Request): JSONObject = withContext(Dispatchers.IO) {
-    http.newCall(req).execute().use { r ->
-        val t = r.body?.string().orEmpty()
-        if (!r.isSuccessful) {
-            val msg = runCatching { JSONObject(t).optString("message") }.getOrNull()
-            throw HttpError(r.code, if (!msg.isNullOrBlank()) msg else "HTTP ${r.code}")
+    val t0 = System.currentTimeMillis()
+    val what = "${req.method} ${redact(req.url.toString())}"
+    try {
+        http.newCall(req).execute().use { r ->
+            val t = r.body?.string().orEmpty()
+            Logs.v("http", "$what -> ${r.code} in ${System.currentTimeMillis() - t0} ms, ${t.length} chars")
+            if (!r.isSuccessful) {
+                val msg = runCatching { JSONObject(t).optString("message") }.getOrNull()
+                throw HttpError(r.code, if (!msg.isNullOrBlank()) msg else "HTTP ${r.code}")
+            }
+            JSONObject(t)
         }
-        JSONObject(t)
+    } catch (e: HttpError) {
+        Logs.w("http", "$what failed: HTTP ${e.code}")
+        throw e
+    } catch (e: IOException) {
+        Logs.e("http", "$what failed: ${e.message}")
+        throw e
     }
 }
 
@@ -40,7 +53,7 @@ fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
 fun authValue(deviceId: String, token: String?): String {
     val t = if (token != null) "Token=$Q$token$Q, " else ""
-    return "MediaBrowser ${t}Client=${Q}Museio$Q, Device=${Q}Android$Q, DeviceId=$Q$deviceId$Q, Version=${Q}0.2.0$Q"
+    return "MediaBrowser ${t}Client=${Q}Museio$Q, Device=${Q}Android$Q, DeviceId=$Q$deviceId$Q, Version=${Q}0.3.0$Q"
 }
 
 fun normalizeServer(input: String): String {
@@ -120,6 +133,8 @@ class Jelly(private val l: Login, private val deviceId: String) {
         }
         return AlbumFull(a, t)
     }
+
+    fun originalUrl(trackId: String): String = "${l.server}/Items/$trackId/Download?api_key=${l.token}"
 
     fun streamUrl(trackId: String, opus: Boolean, kbps: Int): String {
         val base = "${l.server}/Audio/$trackId/universal?UserId=${l.userId}&DeviceId=${enc(deviceId)}&api_key=${l.token}"

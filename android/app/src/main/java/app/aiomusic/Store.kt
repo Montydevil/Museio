@@ -39,6 +39,14 @@ class Store(ctx: Context) {
         get() = p.getInt("kbps", 128)
         set(v) { p.edit().putInt("kbps", v).apply() }
 
+    var offline: Boolean
+        get() = p.getBoolean("offline", false)
+        set(v) { p.edit().putBoolean("offline", v).apply() }
+
+    var verbose: Boolean
+        get() = p.getBoolean("verbose", false)
+        set(v) { p.edit().putBoolean("verbose", v).apply() }
+
     fun save(l: Login) {
         p.edit()
             .putString("server", l.server)
