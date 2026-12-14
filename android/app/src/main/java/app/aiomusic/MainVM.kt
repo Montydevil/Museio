@@ -101,11 +101,13 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     fun next() { controller?.seekToNextMediaItem() }
     fun prev() { controller?.let { if (it.currentPosition > 3000) it.seekTo(0) else it.seekToPreviousMediaItem() } }
 
+    @JvmName("chooseOpus")
     fun setOpus(v: Boolean) {
         opus = v
         store.opus = v
     }
 
+    @JvmName("chooseKbps")
     fun setKbps(v: Int) {
         kbps = v
         store.kbps = v
