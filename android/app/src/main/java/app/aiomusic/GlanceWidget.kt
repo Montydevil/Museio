@@ -2,6 +2,7 @@ package app.aiomusic
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -66,7 +67,9 @@ private const val W_SQUARE_RATIO = 1.25f
 
 private const val W_GLASS_ALPHA = 0.62f
 private val W_IDLE_BG = 0x99505050.toInt()
-private val W_WHITE = 0xFFFFFFFF.toInt()
+private val W_IDLE_BG_LIGHT = 0xB3F0F0F5.toInt()
+private val W_BACKDROP_DARK = 0xFF1A1A1A.toInt()
+private val W_BACKDROP_LIGHT = 0xFFE6E6E6.toInt()
 
 private val W_TILE = 48.dp
 private const val W_ROW_TILES = 5
@@ -193,9 +196,13 @@ private fun WWidgetContent(context: Context, s: WidgetSnapshot) {
     val showVerticalRecents = !wide && !twoByTwo && size.height >= 220.dp && recents.isNotEmpty()
     val accent = art.accent
     val tinted = s.playing && accent != null
-    val bgInt = if (tinted) accent!! else W_IDLE_BG
-    val fgInt = if (tinted) MuseioWidgetStore.onColor(accent!!) else W_WHITE
-    val bg = if (tinted) ColorProvider(Color(bgInt).copy(alpha = W_GLASS_ALPHA)) else ColorProvider(Color(W_IDLE_BG))
+    val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    val idleBg = if (night) W_IDLE_BG else W_IDLE_BG_LIGHT
+    val shownBg = if (tinted) ColorUtils.setAlphaComponent(accent!!, (W_GLASS_ALPHA * 255).toInt()) else idleBg
+    val effectiveBg = ColorUtils.compositeColors(shownBg, if (night) W_BACKDROP_DARK else W_BACKDROP_LIGHT)
+    val bgInt = if (tinted) accent!! else idleBg
+    val fgInt = MuseioWidgetStore.onColor(effectiveBg)
+    val bg = if (tinted) ColorProvider(Color(bgInt).copy(alpha = W_GLASS_ALPHA)) else ColorProvider(Color(idleBg))
     val fg = ColorProvider(Color(fgInt))
     val title = if (s.hasTrack) s.title else "Museio"
     val artist = if (s.hasTrack) s.artist else "Nothing playing"

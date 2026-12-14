@@ -144,6 +144,13 @@ class PlaybackService : MediaSessionService() {
         val art = md.artworkUri?.toString().orEmpty()
         val playing = p.isPlaying
         val ctx = applicationContext
+        if (title.isEmpty() && art.isEmpty()) {
+            scope.launch {
+                WidgetData.saveNow(ctx, WidgetData.title(ctx), WidgetData.artist(ctx), false, WidgetData.color(ctx))
+                MuseioWidget.render(ctx)
+            }
+            return
+        }
         scope.launch {
             var color = WidgetData.color(ctx)
             if (art != lastArt) {
