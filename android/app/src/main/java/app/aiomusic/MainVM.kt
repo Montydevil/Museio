@@ -2,7 +2,11 @@ package app.aiomusic
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Intent
+import android.media.MediaRouter2
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,11 +18,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
+
+data class QueueRow(val id: String, val title: String, val artist: String, val art: String)
 
 class MainVM(app: Application) : AndroidViewModel(app) {
     val store = Store(app)
@@ -63,19 +70,38 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     var album by mutableStateOf<AlbumFull?>(null)
     var status by mutableStateOf("")
 
+    var recommended by mutableStateOf<List<TrackLite>>(emptyList())
+    var recoLoading by mutableStateOf(false)
+    var trendGlobal by mutableStateOf<List<TrackLite>>(emptyList())
+    var trendGlobalMsg by mutableStateOf("")
+    var trendLocal by mutableStateOf<List<TrackLite>>(emptyList())
+    var trendLocalMsg by mutableStateOf("")
+    var trendLoading by mutableStateOf(false)
+    var country by mutableStateOf(LocalPrefs.country(app))
+    var playlists by mutableStateOf<List<PlaylistLite>>(emptyList())
+    var playlist by mutableStateOf<PlaylistFull?>(null)
+
     var nowTitle by mutableStateOf("")
     var nowArtist by mutableStateOf("")
+    var nowAlbum by mutableStateOf("")
     var nowArt by mutableStateOf("")
     var nowId by mutableStateOf("")
+    var nowFav by mutableStateOf(false)
     var isPlaying by mutableStateOf(false)
+    var shuffleOn by mutableStateOf(false)
+    var repeatState by mutableStateOf(Player.REPEAT_MODE_OFF)
     var position by mutableStateOf(0L)
     var duration by mutableStateOf(0L)
     var showNow by mutableStateOf(false)
+    var showQueue by mutableStateOf(false)
+    var queue by mutableStateOf<List<QueueRow>>(emptyList())
+    var queueIndex by mutableStateOf(0)
     val hasNow: Boolean get() = nowTitle.isNotEmpty()
 
     var lyrics by mutableStateOf<List<LyricLine>>(emptyList())
     var lyricsLoading by mutableStateOf(false)
     private var lyricsId = ""
+    private var favFor = ""
 
     private var controller: MediaController? = null
 
@@ -92,6 +118,18 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             sync()
             Logs.v("player", "Track changed (reason $reason): $nowTitle")
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            shuffleOn = shuffleModeEnabled
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            repeatState = repeatMode
+        }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (showQueue) refreshQueue()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -119,9 +157,16 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         val m = c.mediaMetadata
         nowTitle = m.title?.toString().orEmpty()
         nowArtist = m.artist?.toString().orEmpty()
+        nowAlbum = m.albumTitle?.toString().orEmpty()
         nowArt = m.artworkUri?.toString().orEmpty()
         nowId = c.currentMediaItem?.mediaId.orEmpty()
         isPlaying = c.isPlaying
+        shuffleOn = c.shuffleModeEnabled
+        repeatState = c.repeatMode
+        if (nowId != favFor) {
+            favFor = nowId
+            loadFavorite(nowId)
+        }
     }
 
     fun tick() {
@@ -135,6 +180,97 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     fun toggle() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNextMediaItem() }
     fun prev() { controller?.let { if (it.currentPosition > 3000) it.seekTo(0) else it.seekToPreviousMediaItem() } }
+
+    fun toggleShuffle() {
+        val c = controller ?: return
+        c.shuffleModeEnabled = !c.shuffleModeEnabled
+    }
+
+    fun cycleRepeat() {
+        val c = controller ?: return
+        c.repeatMode = when (c.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    fun refreshQueue() {
+        val c = controller ?: return
+        queue = (0 until c.mediaItemCount).map {
+            val m = c.getMediaItemAt(it)
+            QueueRow(
+                m.mediaId,
+                m.mediaMetadata.title?.toString().orEmpty(),
+                m.mediaMetadata.artist?.toString().orEmpty(),
+                m.mediaMetadata.artworkUri?.toString().orEmpty(),
+            )
+        }
+        queueIndex = c.currentMediaItemIndex
+    }
+
+    fun jumpTo(i: Int) {
+        val c = controller ?: return
+        c.seekTo(i, 0L)
+        c.play()
+        queueIndex = i
+    }
+
+    fun openOutput() {
+        val ctx = getApplication<Application>()
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                MediaRouter2.getInstance(ctx).showSystemOutputSwitcher()
+            } else if (Build.VERSION.SDK_INT >= 29) {
+                ctx.startActivity(Intent(Settings.Panel.ACTION_VOLUME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } else {
+                ctx.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        } catch (e: Exception) {
+            Logs.w("output", "Could not open the output picker: ${e.message}")
+            status = "Could not open the output picker"
+        }
+    }
+
+    private fun loadFavorite(id: String) {
+        nowFav = false
+        if (id.isEmpty() || offline) return
+        val j = jelly ?: return
+        viewModelScope.launch {
+            try {
+                val f = j.isFavorite(id)
+                if (favFor == id) nowFav = f
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w("favourite", "Could not read favourite: ${e.message}")
+            }
+        }
+    }
+
+    fun toggleFavorite() {
+        val id = nowId
+        if (id.isEmpty()) return
+        if (offline) {
+            status = "Turn off offline mode to change favourites"
+            return
+        }
+        val j = jelly ?: return
+        val want = !nowFav
+        nowFav = want
+        viewModelScope.launch {
+            try {
+                j.setFavorite(id, want)
+                Logs.i("favourite", if (want) "Added to favourites" else "Removed from favourites")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (favFor == id) nowFav = !want
+                Logs.w("favourite", "Could not change favourite: ${e.message}")
+                status = "Could not change favourite"
+            }
+        }
+    }
 
     fun playFromWidget(id: String) {
         pendingAlbumId = id
@@ -274,12 +410,13 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         store.offline = v
         Logs.i("settings", if (v) "Offline mode on" else "Offline mode off")
         album = null
+        playlist = null
         results = emptyList()
         library = emptyList()
         libraryDone = false
         error = ""
         status = ""
-        if (!v) loadHome()
+        if (v) loadRows(false) else loadHome()
     }
 
     fun toggleVerbose(v: Boolean) {
@@ -288,7 +425,176 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         Logs.i("logs", if (v) "Verbose logging on" else "Verbose logging off")
     }
 
+    private fun today(): Long = System.currentTimeMillis() / 86_400_000L
+
+    private fun localTracks(): List<TrackLite> =
+        dl.albums.mapNotNull { dl.asFull(it.info.id) }.flatMap { f ->
+            f.tracks.filter { dl.files.containsKey(it.id) }.map { t ->
+                TrackLite(t.id, t.title, t.artist, f.info.title, f.info.id, f.info.cover, t.lengthMs, emptyList(), emptyList())
+            }
+        }
+
+    fun historyCount(): Int = Taste.load(getApplication<Application>()).size
+
+    fun clearHistory() {
+        val ctx = getApplication<Application>()
+        Taste.clear(ctx)
+        LocalPrefs.clearIds(ctx, "reco_" + LocalPrefs.user(ctx))
+        recommended = emptyList()
+        Logs.i("settings", "Listening history cleared")
+        loadRecommended(true)
+    }
+
+    fun setCountry(code: String) {
+        val ctx = getApplication<Application>()
+        val old = country
+        if (old.isNotEmpty() && old != code) {
+            LocalPrefs.dropChart(ctx, "c_" + old.lowercase())
+            LocalPrefs.dropChart(ctx, "m_c_" + old.lowercase())
+        }
+        LocalPrefs.setCountry(ctx, code)
+        country = code
+        trendLocal = emptyList()
+        trendLocalMsg = ""
+        Logs.i("settings", if (code.isEmpty()) "Local chart country removed" else "Local chart country set")
+        if (code.isNotEmpty()) loadTrending()
+    }
+
+    fun loadRows(force: Boolean) {
+        loadRecommended(force)
+        loadTrending()
+        loadPlaylists()
+    }
+
+    fun loadRecommended(force: Boolean) {
+        val ctx = getApplication<Application>()
+        val key = "reco_" + LocalPrefs.user(ctx)
+        viewModelScope.launch {
+            recoLoading = true
+            try {
+                val day = today()
+                val heard = Taste.load(ctx).values
+                val saved = if (force) null else LocalPrefs.ids(ctx, key, day)
+                if (offline) {
+                    val local = localTracks()
+                    val byId = local.associateBy { it.id }
+                    val fromSaved = saved?.mapNotNull { byId[it] }.orEmpty()
+                    recommended = if (fromSaved.size >= 5) fromSaved else Recommender.offline(local, heard, day)
+                } else {
+                    val j = jelly ?: return@launch
+                    var list = if (saved != null) Recommender.byIds(j, saved) else emptyList()
+                    if (list.size < 5) {
+                        list = Recommender.online(j, heard, day)
+                        LocalPrefs.saveIds(ctx, key, day, list.map { it.id })
+                    }
+                    recommended = list
+                }
+                Logs.i("reco", "Recommended mix ready: ${recommended.size} tracks")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w("reco", "Could not build the mix: ${e.message}")
+            } finally {
+                recoLoading = false
+            }
+        }
+    }
+
+    fun loadTrending() {
+        viewModelScope.launch {
+            trendLoading = true
+            try {
+                val g = trend("global")
+                trendGlobal = g.first
+                trendGlobalMsg = g.second
+                if (country.isNotEmpty()) {
+                    val c = trend("c_" + country.lowercase())
+                    trendLocal = c.first
+                    trendLocalMsg = c.second
+                } else {
+                    trendLocal = emptyList()
+                    trendLocalMsg = ""
+                }
+            } finally {
+                trendLoading = false
+            }
+        }
+    }
+
+    private suspend fun trend(key: String): Pair<List<TrackLite>, String> {
+        val ctx = getApplication<Application>()
+        val day = today()
+        try {
+            var saved = LocalPrefs.chart(ctx, key)
+            val old = saved
+            val stale = old == null || System.currentTimeMillis() - old.at > 20 * 3_600_000L
+            if (!offline && stale) {
+                val fresh = if (key == "global") Charts.global() else Charts.country(key.removePrefix("c_"))
+                LocalPrefs.saveChart(ctx, key, fresh)
+                LocalPrefs.clearIds(ctx, "m_$key")
+                saved = LocalPrefs.chart(ctx, key)
+            }
+            val entries = saved?.entries
+            if (entries.isNullOrEmpty()) {
+                return Pair(emptyList(), if (offline) "Connect once to load this chart" else "No chart available")
+            }
+            val tracks: List<TrackLite> = if (offline) {
+                Charts.matchLocal(entries, localTracks())
+            } else {
+                val j = jelly ?: return Pair(emptyList(), "")
+                val ids = LocalPrefs.ids(ctx, "m_$key", day)
+                if (ids != null) {
+                    Recommender.byIds(j, ids)
+                } else {
+                    val m = Charts.matchLibrary(j, entries)
+                    LocalPrefs.saveIds(ctx, "m_$key", day, m.map { it.id })
+                    m
+                }
+            }
+            return Pair(tracks, if (tracks.isEmpty()) "None of this chart is in your library" else "")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logs.w("charts", "Chart failed: ${e.message}")
+            return Pair(emptyList(), if (e is HttpError && e.code == 404) "No chart available" else "Chart unavailable")
+        }
+    }
+
+    fun loadPlaylists() {
+        if (offline) {
+            playlists = emptyList()
+            return
+        }
+        val j = jelly ?: return
+        viewModelScope.launch {
+            try {
+                playlists = j.playlists()
+                Logs.i("browse", "Playlists loaded: ${playlists.size}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w("browse", "Could not load playlists: ${e.message}")
+            }
+        }
+    }
+
+    fun openPlaylist(p: PlaylistLite) {
+        status = ""
+        val j = jelly ?: return
+        viewModelScope.launch {
+            try {
+                playlist = PlaylistFull(p, j.playlistTracks(p.id))
+                Logs.v("browse", "Opened playlist ${p.name}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(e)
+            }
+        }
+    }
+
     private fun start(l: Login) {
+        LocalPrefs.setUser(getApplication<Application>(), l.userId)
         jelly = Jelly(l, store.deviceId)
         userName = l.userName
         signedIn = true
@@ -329,13 +635,19 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         showLogs = false
         showDownloads = false
         album = null
+        playlist = null
         recent = emptyList()
         discover = emptyList()
+        recommended = emptyList()
+        trendGlobal = emptyList()
+        trendLocal = emptyList()
+        playlists = emptyList()
         results = emptyList()
         library = emptyList()
         libraryDone = false
         nowTitle = ""
         showNow = false
+        showQueue = false
         error = ""
     }
 
@@ -350,6 +662,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadHome() {
+        loadRows(false)
         if (offline) return
         val j = jelly ?: return
         viewModelScope.launch {
@@ -455,6 +768,49 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             return
         }
         queue(a, if (shuffle) a.tracks.indices.random() else 0, shuffle)
+    }
+
+    fun playList(list: List<TrackLite>, index: Int, shuffle: Boolean = false) {
+        val j = jelly ?: return
+        val c = controller
+        if (c == null) {
+            status = "Player is not ready yet, try again"
+            return
+        }
+        val playable = list.filter { dl.files.containsKey(it.id) || !offline }
+        if (playable.isEmpty()) {
+            status = if (offline) "Nothing downloaded to play" else "Nothing to play"
+            return
+        }
+        val startId = list.getOrNull(index)?.id
+        val start = playable.indexOfFirst { it.id == startId }.coerceAtLeast(0)
+        var localCount = 0
+        val items = playable.map { t ->
+            val local = dl.fileFor(t.id)
+            val uri = if (local != null) {
+                localCount++
+                Uri.fromFile(local).toString()
+            } else {
+                j.streamUrl(t.id, opus, kbps)
+            }
+            val md = MediaMetadata.Builder()
+                .setTitle(t.title)
+                .setArtist(t.artist)
+                .setAlbumTitle(t.album)
+                .setArtworkUri(Uri.parse(t.cover))
+                .build()
+            MediaItem.Builder()
+                .setMediaId(t.id)
+                .setUri(uri)
+                .setMediaMetadata(md)
+                .build()
+        }
+        Logs.i("player", "Playing a list: ${items.size} track(s), $localCount from downloads, shuffle=$shuffle")
+        c.shuffleModeEnabled = shuffle
+        c.setMediaItems(items, start, 0L)
+        c.prepare()
+        c.play()
+        status = ""
     }
 
     private fun queue(a: AlbumFull, n: Int, shuffle: Boolean) {
