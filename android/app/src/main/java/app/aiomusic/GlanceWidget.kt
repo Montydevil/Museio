@@ -84,6 +84,7 @@ data class WidgetSnapshot(
     val playing: Boolean,
     val art: ResolvedArt,
     val recents: List<RecentTile>,
+    val queued: Boolean = false,
 ) {
     val hasTrack: Boolean get() = title.isNotEmpty()
 }
@@ -102,12 +103,14 @@ object MuseioWidgetStore {
                 val f: File = WidgetData.recentFile(app, r.id)
                 RecentTile(r.id, r.title, if (f.exists()) BitmapFactory.decodeFile(f.path) else null)
             }
+            val queued = app.getSharedPreferences("museio_widget", Context.MODE_PRIVATE).getBoolean("queued", false)
             WidgetSnapshot(
                 WidgetData.title(app),
                 WidgetData.artist(app),
                 WidgetData.playing(app),
                 art,
                 recents,
+                queued,
             )
         }
         _state.value = snapshot
@@ -528,7 +531,7 @@ private fun WControlIcon(resId: Int, tint: Int, action: Action, size: Dp) {
 
 @Composable
 private fun WPlayButton(context: Context, s: WidgetSnapshot, fgInt: Int, bgInt: Int, size: Dp) {
-    val action = if (s.hasTrack) wControl(context, PlaybackService.ACTION_PLAY_PAUSE) else wOpenApp(context)
+    val action = if (s.queued) wControl(context, PlaybackService.ACTION_PLAY_PAUSE) else wOpenApp(context)
     val icon = if (s.playing) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
     Box(
         modifier = GlanceModifier

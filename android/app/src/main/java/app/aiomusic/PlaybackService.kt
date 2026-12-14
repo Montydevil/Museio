@@ -1,5 +1,6 @@
 package app.aiomusic
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.media3.cast.CastPlayer
@@ -137,13 +138,19 @@ class PlaybackService : MediaSessionService() {
         Taste.record(applicationContext, item.mediaId, md.title?.toString().orEmpty(), md.artist?.toString().orEmpty(), listened)
     }
 
+    private fun setQueued(ctx: Context, queued: Boolean) {
+        ctx.getSharedPreferences("museio_widget", Context.MODE_PRIVATE).edit().putBoolean("queued", queued).apply()
+    }
+
     private fun pushWidget(p: Player) {
         val md = p.mediaMetadata
         val title = md.title?.toString().orEmpty()
         val artist = md.artist?.toString().orEmpty()
         val art = md.artworkUri?.toString().orEmpty()
         val playing = p.isPlaying
+        val queued = p.mediaItemCount > 0
         val ctx = applicationContext
+        setQueued(ctx, queued)
         if (title.isEmpty() && art.isEmpty()) {
             scope.launch {
                 WidgetData.saveNow(ctx, WidgetData.title(ctx), WidgetData.artist(ctx), false, WidgetData.color(ctx))
@@ -178,6 +185,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        val ctx = applicationContext
+        setQueued(ctx, false)
+        WidgetData.saveNow(ctx, WidgetData.title(ctx), WidgetData.artist(ctx), false, WidgetData.color(ctx))
+        MuseioWidget.render(ctx)
         scope.cancel()
         Output.detach()
         cast?.setSessionAvailabilityListener(null)
