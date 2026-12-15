@@ -95,9 +95,12 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun castItem(item: MediaItem): MediaItem {
-        val url = item.localConfiguration?.uri?.toString().orEmpty()
-        val mime = if (url.contains("AudioCodec=opus")) "audio/ogg" else "audio/flac"
-        return item.buildUpon().setMimeType(mime).build()
+        val st = Store(applicationContext)
+        val id = item.mediaId
+        if (st.server.isEmpty() || st.token.isEmpty() || id.isEmpty()) return item
+        val url = "${st.server}/Audio/${enc(id)}/universal?UserId=${enc(st.userId)}&api_key=${st.token}" +
+            "&Container=mp3,aac,flac,ogg,opus&TranscodingContainer=mp3&AudioCodec=mp3"
+        return item.buildUpon().setUri(url).setMimeType("audio/mpeg").build()
     }
 
     private fun swapTo(to: Player) {
