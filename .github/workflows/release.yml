@@ -1,6 +1,9 @@
 name: Release Museio APK
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       version:
@@ -15,6 +18,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Resolve version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          V="$INPUT_VERSION"
+          if [ -z "$V" ]; then V="${GITHUB_REF_NAME#v}"; fi
+          echo "Version: $V"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -34,7 +46,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleRelease -Pvname=${{ inputs.version }} -Pvcode=$((100 + ${{ github.run_number }})) --stacktrace
+        run: gradle assembleRelease -Pvname=${{ steps.ver.outputs.version }} -Pvcode=$((100 + ${{ github.run_number }})) --stacktrace
       - name: Verify APK
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
@@ -50,11 +62,11 @@ jobs:
           unzip -l "$APK" | grep '\.so$' || echo "none"
           grep -E "package: name|versionCode|versionName|targetSdkVersion|sdkVersion" badging.txt
       - name: Name the APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk museio-${{ inputs.version }}.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk museio-${{ steps.ver.outputs.version }}.apk
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ inputs.version }}
-          name: Museio ${{ inputs.version }}
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Museio ${{ steps.ver.outputs.version }}
           generate_release_notes: true
-          files: museio-${{ inputs.version }}.apk
+          files: museio-${{ steps.ver.outputs.version }}.apk
