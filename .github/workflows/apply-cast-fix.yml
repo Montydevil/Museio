@@ -1,0 +1,57 @@
+name: Apply cast fix
+
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-cast-fix.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Edit PlaybackService.kt
+        run: |
+          python3 - <<'PY'
+          import sys
+          P = 'android/app/src/main/java/app/aiomusic/PlaybackService.kt'
+          s = open(P, encoding='utf-8').read()
+          if 'Container=mp3,aac,flac,ogg,opus' in s:
+              print('Already applied')
+              open('/tmp/note.txt', 'w').write('NONE')
+              sys.exit(0)
+          start = s.find('    private fun castItem(item: MediaItem): MediaItem {\n')
+          if start < 0:
+              raise SystemExit('castItem not found')
+          end = s.find('\n    }\n', start)
+          if end < 0:
+              raise SystemExit('castItem end not found')
+          fn = '\n'.join([
+              '    private fun castItem(item: MediaItem): MediaItem {',
+              '        val st = Store(applicationContext)',
+              '        val id = item.mediaId',
+              '        if (st.server.isEmpty() || st.token.isEmpty() || id.isEmpty()) return item',
+              '        val url = "${st.server}/Audio/${enc(id)}/universal?UserId=${enc(st.userId)}&api_key=${st.token}" +',
+              '            "&Container=mp3,aac,flac,ogg,opus&TranscodingContainer=mp3&AudioCodec=mp3"',
+              '        return item.buildUpon().setUri(url).setMimeType("audio/mpeg").build()',
+              '    }',
+          ])
+          s = s[:start] + fn + s[end + len('\n    }'):]
+          open(P, 'w', encoding='utf-8').write(s)
+          open('/tmp/note.txt', 'w').write('castItem replaced')
+          PY
+      - name: Commit
+        run: |
+          NOTE=$(cat /tmp/note.txt)
+          if [ "$NOTE" = "NONE" ]; then exit 0; fi
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add android/app/src/main/java/app/aiomusic/PlaybackService.kt
+          git commit -m "Cast: stream URLs the Cast device can play ($NOTE)"
+          git push origin HEAD:main
