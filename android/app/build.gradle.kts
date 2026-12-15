@@ -35,6 +35,7 @@ android {
     }
     buildTypes {
         getByName("debug") {
+            applicationIdSuffix = ".debug"
             manifestPlaceholders["appLabel"] = "Museio Debug"
             signingConfigs.findByName("museio")?.let { signingConfig = it }
         }
