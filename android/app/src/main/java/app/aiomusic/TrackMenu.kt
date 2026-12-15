@@ -2,7 +2,9 @@ package app.aiomusic
 
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -327,4 +329,14 @@ private fun TrackMenuSheet(vm: MainVM, track: MenuTrack?, onClose: () -> Unit) {
             dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } },
         )
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun trackMenuGesture(vm: MainVM, track: TrackLite, onClick: () -> Unit): Modifier {
+    var open by remember(track.id) { mutableStateOf(false) }
+    if (open) {
+        TrackMenuSheet(vm, MenuTrack(track.id, track.title, track.artist, track.album, track.cover)) { open = false }
+    }
+    return Modifier.combinedClickable(onClick = onClick, onLongClickLabel = "More options", onLongClick = { open = true })
 }

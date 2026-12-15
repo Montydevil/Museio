@@ -1001,7 +1001,7 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
     val i = iv.index
     val t = iv.value
             val on = vm.nowId == t.id
-            Row(Modifier.fillMaxWidth().clickable { vm.playList(p.top, i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().then(trackMenuGesture(vm, t) { vm.playList(p.top, i) }).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 AsyncImage(
                     model = t.cover, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
@@ -1331,7 +1331,7 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
     val i = iv.index
     val t = iv.value
             val on = vm.nowId == t.id
-            Row(Modifier.fillMaxWidth().clickable { vm.playList(tracks, i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().then(trackMenuGesture(vm, t) { vm.playList(tracks, i) }).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                     Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1418,7 +1418,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
             val on = vm.nowId == t.id
             val prog = vm.dl.progress[t.id]
             val has = vm.dl.files.containsKey(t.id)
-            Row(Modifier.fillMaxWidth().clickable { vm.play(i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().then(trackMenuGesture(vm, TrackLite(t.id, t.title, t.artist, info.title, info.id, info.cover, t.lengthMs, emptyList(), emptyList())) { vm.play(i) }).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(t.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                 Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
