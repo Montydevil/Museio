@@ -1,0 +1,96 @@
+name: Apply reconnect button
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-reconnect-button.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          base = Path('android/app/src/main/java/app/aiomusic')
+
+          def edit(s, old, new):
+              ol = [x.strip() for x in old.strip('\n').split('\n')]
+              lines = s.split('\n')
+              hits = [i for i in range(len(lines) - len(ol) + 1) if [x.strip() for x in lines[i:i + len(ol)]] == ol]
+              assert len(hits) == 1, (len(hits), old)
+              i = hits[0]
+              ind = len(lines[i]) - len(lines[i].lstrip())
+              nl = new.strip('\n').split('\n')
+              first = next(x for x in nl if x.strip())
+              off = len(first) - len(first.lstrip())
+              out = [(' ' * ind + x[off:]) if x.strip() else '' for x in nl]
+              lines[i:i + len(ol)] = out
+              return '\n'.join(lines)
+
+          # 1. Update HomeHeader.kt to accept vm and show Reconnect button when error is present
+          hh = base / 'HomeHeader.kt'
+          s = hh.read_text()
+          s = edit(s, '''
+          import androidx.compose.material3.Text
+          ''', '''
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.Refresh
+          import androidx.compose.material3.ButtonDefaults
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.OutlinedButton
+          import androidx.compose.material3.Text
+          ''')
+
+          s = edit(s, '''
+          fun HomeHeader(state: LazyListState, server: String, modifier: Modifier = Modifier) {
+          ''', '''
+          fun HomeHeader(state: LazyListState, server: String, modifier: Modifier = Modifier, vm: MainVM? = null) {
+          ''')
+
+          s = edit(s, '''
+                      }
+                  }
+              }
+              if (showInfo) ServerInfoDialog(server) { showInfo = false }
+          }
+          ''', '''
+                      }
+                  }
+              }
+              if (vm != null && vm.error.isNotEmpty() && !vm.offline && t < 0.8f) {
+                  Spacer(Modifier.width(10.dp))
+                  OutlinedButton(
+                      onClick = { vm.loadHome() },
+                      enabled = !vm.loadingHome,
+                      colors = ButtonDefaults.outlinedButtonColors(contentColor = acc),
+                      modifier = Modifier.height(34.dp),
+                  ) {
+                      Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp), tint = acc)
+                      Spacer(Modifier.width(4.dp))
+                      Text(if (vm.loadingHome) "Connecting..." else "Reconnect", fontSize = 12.sp, color = acc)
+                  }
+              }
+              if (showInfo) ServerInfoDialog(server) { showInfo = false }
+          }
+          ''')
+          hh.write_text(s)
+
+          # 2. Update HomeHeader call in Ui.kt to pass vm
+          ui = base / 'Ui.kt'
+          u = ui.read_text()
+          assert 'HomeHeader(state, vm.store.server' in u or 'HomeHeader(state, server' in u or 'HomeHeader(' in u, "HomeHeader call not found in Ui.kt"
+          import re
+          u = re.sub(r'HomeHeader\(\s*(\w+)\s*,\s*([\w.]+)\s*(,\s*modifier\s*=\s*[^)]+)?\)', r'HomeHeader(\1, \2\3, vm = vm)', u)
+          ui.write_text(u)
+          print("Applied HomeHeader reconnect button successfully")
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add android/app/src/main/java/app/aiomusic
+          git commit -m 'Home header: add Reconnect button when server connection is lost'
+          git push origin HEAD:main
