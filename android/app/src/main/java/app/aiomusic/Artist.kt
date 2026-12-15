@@ -79,6 +79,49 @@ object ArtistApi {
             AlbumLite(id, o.optString("Name"), artist, if (y > 0) y.toString() else "", img(vm, id))
         }
 
+    private suspend fun deezerTop(name: String): List<ChartEntry> = withContext(Dispatchers.IO) {
+        fun get(url: String): JSONObject {
+            val req = Request.Builder().url(url).header("User-Agent", "Museio").build()
+            client.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw HttpError(r.code, "HTTP ${r.code}")
+                return JSONObject(r.body?.string().orEmpty())
+            }
+        }
+        val found = get("https://api.deezer.com/search/artist?q=${enc(name)}&limit=5").optJSONArray("data")
+            ?: return@withContext emptyList<ChartEntry>()
+        val want = Charts.norm(name)
+        var id = ""
+        for (i in 0 until found.length()) {
+            val o = found.getJSONObject(i)
+            if (Charts.norm(o.optString("name")) == want) {
+                id = o.optString("id")
+                break
+            }
+        }
+        if (id.isEmpty()) return@withContext emptyList<ChartEntry>()
+        val a = get("https://api.deezer.com/artist/$id/top?limit=50").optJSONArray("data")
+            ?: return@withContext emptyList<ChartEntry>()
+        (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            ChartEntry(o.optString("title"), o.optJSONObject("artist")?.optString("name").orEmpty())
+        }.filter { it.title.isNotBlank() }
+    }
+
+    private suspend fun topSongs(j: Jelly?, a: ArtistLite): List<TrackLite> {
+        val entries = try {
+            deezerTop(a.name)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logs.w("artist", "Popular songs lookup failed: ${e.message}")
+            emptyList()
+        }
+        val all = j?.tracksPaged("ArtistIds=${enc(a.id)}&SortBy=SortName&SortOrder=Ascending").orEmpty()
+        val ranked = Charts.matchLocal(entries, all).take(10)
+        Logs.v("artist", "Popular songs for " + a.name + ": " + entries.size + " listed, " + ranked.size + " in your library")
+        return if (ranked.isNotEmpty()) ranked else all.take(10)
+    }
+
     private fun matches(t: TrackLite, name: String): Boolean = t.artist.contains(name, ignoreCase = true)
 
     suspend fun topArtists(vm: MainVM): List<ArtistLite> {
@@ -137,9 +180,7 @@ object ArtistApi {
                         }
                 }
                 val top = withTimeoutOrNull(ARTIST_TIMEOUT_MS) {
-                    safe("top songs") {
-                        j?.tracksQuery("ArtistIds=${enc(a.id)}&SortBy=PlayCount,SortName&SortOrder=Descending,Ascending&Limit=10").orEmpty()
-                    }
+                    safe("top songs") { topSongs(j, a) }
                 } ?: run {
                     Logs.w("artist", "Top songs for ${a.name} timed out")
                     emptyList<TrackLite>()
