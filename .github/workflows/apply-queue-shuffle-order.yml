@@ -1,0 +1,104 @@
+name: Apply queue shuffle order
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/java/app/aiomusic/MainVM.kt')
+          s = p.read_text()
+
+          def swap(old, new):
+              global s
+              assert s.count(old) == 1, old
+              s = s.replace(old, new)
+
+          swap('''    fun refreshQueue() {
+              val c = controller ?: return
+              queue = (0 until c.mediaItemCount).map {
+                  val m = c.getMediaItemAt(it)
+                  QueueRow(
+                      m.mediaId,
+                      m.mediaMetadata.title?.toString().orEmpty(),
+                      m.mediaMetadata.artist?.toString().orEmpty(),
+                      m.mediaMetadata.artworkUri?.toString().orEmpty(),
+                  )
+              }
+              queueIndex = c.currentMediaItemIndex
+          }
+
+          fun jumpTo(i: Int) {
+              val c = controller ?: return
+              c.seekTo(i, 0L)
+              c.play()
+              queueIndex = i
+          }
+          ''', '''    private var shownOrder: List<Int> = emptyList()
+
+          private fun queueOrder(c: MediaController): List<Int> {
+              val n = c.mediaItemCount
+              val plain = (0 until n).toList()
+              if (n == 0 || !c.shuffleModeEnabled) return plain
+              val t = c.currentTimeline
+              if (t.isEmpty) return plain
+              val out = ArrayList<Int>(n)
+              var i = t.getFirstWindowIndex(true)
+              while (i != C.INDEX_UNSET && out.size < n) {
+                  out.add(i)
+                  i = t.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, true)
+              }
+              return if (out.size == n) out else plain
+          }
+
+          fun refreshQueue() {
+              val c = controller ?: return
+              val order = queueOrder(c)
+              shownOrder = order
+              queue = order.map {
+                  val m = c.getMediaItemAt(it)
+                  QueueRow(
+                      m.mediaId,
+                      m.mediaMetadata.title?.toString().orEmpty(),
+                      m.mediaMetadata.artist?.toString().orEmpty(),
+                      m.mediaMetadata.artworkUri?.toString().orEmpty(),
+                  )
+              }
+              queueIndex = order.indexOf(c.currentMediaItemIndex).coerceAtLeast(0)
+          }
+
+          fun jumpTo(i: Int) {
+              val c = controller ?: return
+              val w = shownOrder.getOrNull(i) ?: i
+              c.seekTo(w, 0L)
+              c.play()
+              queueIndex = i
+          }
+          ''')
+
+          swap('''        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                  shuffleOn = shuffleModeEnabled
+              }''', '''        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                  shuffleOn = shuffleModeEnabled
+                  if (showQueue) refreshQueue()
+              }''')
+
+          swap('''        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                  sync()
+          ''', '''        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                  sync()
+                  if (showQueue) refreshQueue()
+          ''')
+          p.write_text(s)
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add android/app/src/main/java/app/aiomusic/MainVM.kt
+          git commit -m 'Show the shuffled order in the queue'
+          git push origin HEAD:main
