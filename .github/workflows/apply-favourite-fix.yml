@@ -1,0 +1,77 @@
+name: Apply favourite fix
+
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-favourite-fix.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Edit Api.kt and MainVM.kt
+        run: |
+          python3 - <<'PY'
+          import sys
+          D = 'android/app/src/main/java/app/aiomusic/'
+          ap = D + 'Api.kt'
+          vp = D + 'MainVM.kt'
+          api = open(ap, encoding='utf-8').read()
+          vm = open(vp, encoding='utf-8').read()
+          if 'FavoriteItems/$id"' in api and 'verifyFav' in vm:
+              print('Already applied')
+              open('/tmp/note.txt', 'w').write('NONE')
+              sys.exit(0)
+
+          i = api.find('    suspend fun setFavorite(')
+          if i < 0:
+              raise SystemExit('setFavorite not found in Api.kt')
+          j = api.find('\n    }\n', i)
+          if j < 0:
+              raise SystemExit('setFavorite end not found')
+          new_fn = '\n'.join([
+              '    suspend fun setFavorite(id: String, fav: Boolean) {',
+              '        val body = "{}".toRequestBody("application/json".toMediaType())',
+              '        fun req(path: String): Request {',
+              '            val b = Request.Builder().url(l.server + path).header("Authorization", authValue(deviceId, l.token))',
+              '            return if (fav) b.post(body).build() else b.delete().build()',
+              '        }',
+              '        try {',
+              '            send(req("/UserFavoriteItems/$id?userId=${l.userId}"))',
+              '        } catch (e: HttpError) {',
+              '            if (e.code == 404 || e.code == 405) send(req("/Users/${l.userId}/FavoriteItems/$id")) else throw e',
+              '        }',
+              '    }',
+          ])
+          api = api[:i] + new_fn + api[j + len('\n    }'):]
+
+          a1 = '                j.setFavorite(id, want)\n'
+          if vm.count(a1) != 1:
+              raise SystemExit('MainVM setFavorite call count = %d' % vm.count(a1))
+          vm = vm.replace(a1, a1 + '                val verifyFav = runCatching { j.isFavorite(id) }.getOrNull()\n                if (verifyFav != null && favFor == id) nowFav = verifyFav\n')
+
+          a2 = '                status = "Could not change favourite"\n'
+          if vm.count(a2) != 1:
+              raise SystemExit('MainVM status line count = %d' % vm.count(a2))
+          vm = vm.replace(a2, a2 + '                android.widget.Toast.makeText(getApplication<Application>(), "Could not change favourite: ${e.message}", android.widget.Toast.LENGTH_LONG).show()\n')
+
+          open(ap, 'w', encoding='utf-8').write(api)
+          open(vp, 'w', encoding='utf-8').write(vm)
+          open('/tmp/note.txt', 'w').write('all edits matched')
+          PY
+      - name: Commit
+        run: |
+          NOTE=$(cat /tmp/note.txt)
+          if [ "$NOTE" = "NONE" ]; then exit 0; fi
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add android/app/src/main/java/app/aiomusic/Api.kt android/app/src/main/java/app/aiomusic/MainVM.kt
+          git commit -m "Favourites: fallback endpoint, server check, error toast ($NOTE)"
+          git push origin HEAD:main
