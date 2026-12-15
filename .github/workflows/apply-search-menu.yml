@@ -1,0 +1,86 @@
+name: Apply search menu edits
+
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-search-menu.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Edit MainVM.kt and Ui.kt
+        run: |
+          python3 - <<'PY'
+          import sys
+          D = 'android/app/src/main/java/app/aiomusic/'
+          vmp = D + 'MainVM.kt'
+          uip = D + 'Ui.kt'
+          vm = open(vmp, encoding='utf-8').read()
+          ui = open(uip, encoding='utf-8').read()
+          if 'addQueueItem' in vm and 'TrackRowMenu(' in ui:
+              print('Already applied')
+              open('/tmp/note.txt', 'w').write('NONE')
+              sys.exit(0)
+
+          if 'addQueueItem' not in vm:
+              anchor = '    fun addNowToQueue(): Boolean {\n'
+              if vm.count(anchor) != 1:
+                  raise SystemExit('MainVM anchor count = %d' % vm.count(anchor))
+              fn = '\n'.join([
+                  '    fun addQueueItem(item: MediaItem): Boolean {',
+                  '        val c = controller ?: return false',
+                  '        val wasEmpty = c.mediaItemCount == 0',
+                  '        c.addMediaItem(item)',
+                  '        if (wasEmpty) c.prepare()',
+                  '        if (showQueue) refreshQueue()',
+                  '        return true',
+                  '    }',
+                  '',
+                  '',
+              ])
+              vm = vm.replace(anchor, fn + anchor)
+
+          if 'TrackRowMenu(' not in ui:
+              k = ui.find('\nfun SearchTrackRow(')
+              if k < 0:
+                  raise SystemExit('SearchTrackRow not found')
+              e = ui.find('\n@Composable\n', k + 1)
+              if e < 0:
+                  e = len(ui)
+              body = ui[k:e]
+              sig = 'fun SearchTrackRow(t: TrackLite,'
+              if body.count(sig) != 1:
+                  raise SystemExit('SearchTrackRow signature differs')
+              tail = '\n    }\n}'
+              idx = body.rstrip().rfind(tail)
+              if idx < 0:
+                  raise SystemExit('SearchTrackRow row end not found')
+              body = body[:idx + 1] + '        TrackRowMenu(vm, t)\n' + body[idx + 1:]
+              ui = ui[:k] + body + ui[e:]
+              before = ui.count('SearchTrackRow(')
+              ui = ui.replace('SearchTrackRow(', 'SearchTrackRow(vm, ')
+              ui = ui.replace('fun SearchTrackRow(vm, t: TrackLite,', 'fun SearchTrackRow(vm: MainVM, t: TrackLite,')
+              if before < 2:
+                  raise SystemExit('No SearchTrackRow call sites found')
+
+          open(vmp, 'w', encoding='utf-8').write(vm)
+          open(uip, 'w', encoding='utf-8').write(ui)
+          open('/tmp/note.txt', 'w').write('all edits matched')
+          PY
+      - name: Commit
+        run: |
+          NOTE=$(cat /tmp/note.txt)
+          if [ "$NOTE" = "NONE" ]; then exit 0; fi
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add android/app/src/main/java/app/aiomusic/MainVM.kt android/app/src/main/java/app/aiomusic/Ui.kt
+          git commit -m "Track menu for search results ($NOTE)"
+          git push origin HEAD:main

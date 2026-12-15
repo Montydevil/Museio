@@ -1,5 +1,6 @@
 package app.aiomusic
 
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -44,6 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,6 +70,14 @@ private val MenuDim = Color(0xFF777777)
 
 private class NowDetails(val album: AlbumLite?, val artists: List<ArtistLite>)
 
+private class MenuTrack(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val cover: String,
+)
+
 private enum class MenuPage { MENU, PLAYLISTS, ARTISTS }
 
 private fun img(vm: MainVM, id: String): String =
@@ -82,14 +94,14 @@ private suspend fun call(vm: MainVM, method: String, path: String, body: String?
     }
 }
 
-private suspend fun details(vm: MainVM, id: String): NowDetails {
+private suspend fun details(vm: MainVM, t: MenuTrack): NowDetails {
     val s = vm.store
-    val local = vm.dl.albums.firstOrNull { a -> a.tracks.any { it.id == id } }?.info
-    val names = vm.nowArtist.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    val local = vm.dl.albums.firstOrNull { a -> a.tracks.any { it.id == t.id } }?.info
+    val names = t.artist.split(",").map { it.trim() }.filter { it.isNotEmpty() }
     val fallback = NowDetails(local, names.map { ArtistLite("", it, local?.cover.orEmpty()) })
     if (vm.offline) return fallback
     return try {
-        val o = call(vm, "GET", "/Users/${s.userId}/Items/${enc(id)}", null)
+        val o = call(vm, "GET", "/Users/${s.userId}/Items/${enc(t.id)}", null)
         val aid = o.optString("AlbumId")
         val album = if (aid.isBlank()) local else AlbumLite(aid, o.optString("Album"), o.optString("AlbumArtist"), "", img(vm, aid))
         val ai: JSONArray? = o.optJSONArray("ArtistItems")
@@ -110,13 +122,41 @@ private suspend fun details(vm: MainVM, id: String): NowDetails {
     }
 }
 
+private fun queueItem(vm: MainVM, j: Jelly?, t: MenuTrack): MediaItem? {
+    val local = vm.dl.fileFor(t.id)
+    val uri: String = if (local != null) {
+        Uri.fromFile(local).toString()
+    } else {
+        j?.streamUrl(t.id, vm.opus, vm.kbps) ?: return null
+    }
+    val md = MediaMetadata.Builder()
+        .setTitle(t.title)
+        .setArtist(t.artist)
+        .setAlbumTitle(t.album)
+    if (t.cover.isNotEmpty()) md.setArtworkUri(Uri.parse(t.cover))
+    return MediaItem.Builder()
+        .setMediaId(t.id)
+        .setUri(uri)
+        .setMediaMetadata(md.build())
+        .build()
+}
+
 @Composable
 fun TrackMenuButton(vm: MainVM) {
     var open by remember { mutableStateOf(false) }
     IconButton(onClick = { open = true }) {
         Icon(Icons.Filled.MoreVert, "More options")
     }
-    if (open) TrackMenuSheet(vm) { open = false }
+    if (open) TrackMenuSheet(vm, null) { open = false }
+}
+
+@Composable
+fun TrackRowMenu(vm: MainVM, t: TrackLite) {
+    var open by remember { mutableStateOf(false) }
+    IconButton(onClick = { open = true }, modifier = Modifier.size(40.dp)) {
+        Icon(Icons.Filled.MoreVert, "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (open) TrackMenuSheet(vm, MenuTrack(t.id, t.title, t.artist, t.album, t.cover)) { open = false }
 }
 
 @Composable
@@ -136,11 +176,11 @@ private fun MenuRow(icon: ImageVector, label: String, enabled: Boolean = true, s
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TrackMenuSheet(vm: MainVM, onClose: () -> Unit) {
+private fun TrackMenuSheet(vm: MainVM, track: MenuTrack?, onClose: () -> Unit) {
     val app = LocalContext.current.applicationContext
     val jelly = rememberJelly(vm)
-    val trackId = remember { vm.nowId }
-    val trackTitle = remember { vm.nowTitle }
+    val mt = remember { track ?: MenuTrack(vm.nowId, vm.nowTitle, vm.nowArtist, vm.nowAlbum, vm.nowArt) }
+    val trackId = mt.id
     var page by remember { mutableStateOf(MenuPage.MENU) }
     var info by remember { mutableStateOf<NowDetails?>(null) }
     var naming by remember { mutableStateOf(false) }
@@ -148,7 +188,7 @@ private fun TrackMenuSheet(vm: MainVM, onClose: () -> Unit) {
 
     fun toast(t: String) = Toast.makeText(app, t, Toast.LENGTH_SHORT).show()
 
-    LaunchedEffect(Unit) { info = details(vm, trackId) }
+    LaunchedEffect(Unit) { info = details(vm, mt) }
     LaunchedEffect(page) { if (page == MenuPage.PLAYLISTS && !vm.offline) vm.loadPlaylists() }
 
     fun goArtist(a: ArtistLite) {
@@ -209,10 +249,16 @@ private fun TrackMenuSheet(vm: MainVM, onClose: () -> Unit) {
                         page = MenuPage.PLAYLISTS
                     }
                     MenuRow(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to Queue") {
-                        toast(if (vm.addNowToQueue()) "Added to queue" else "Could not add to the queue")
+                        val ok = if (track == null) {
+                            vm.addNowToQueue()
+                        } else {
+                            queueItem(vm, jelly, mt)?.let { vm.addQueueItem(it) } ?: false
+                        }
+                        toast(if (ok) "Added to queue" else "Could not add to the queue")
                         onClose()
                     }
                     MenuRow(Icons.AutoMirrored.Filled.QueueMusic, "Go to Queue") {
+                        vm.showNow = true
                         vm.showQueue = true
                         onClose()
                     }
@@ -265,7 +311,7 @@ private fun TrackMenuSheet(vm: MainVM, onClose: () -> Unit) {
             text = {
                 OutlinedTextField(
                     value = newName, onValueChange = { newName = it },
-                    placeholder = { Text(trackTitle.ifBlank { "Playlist name" }) },
+                    placeholder = { Text(mt.title.ifBlank { "Playlist name" }) },
                     singleLine = true,
                 )
             },
