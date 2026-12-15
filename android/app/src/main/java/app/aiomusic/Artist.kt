@@ -8,10 +8,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -19,6 +20,7 @@ import java.util.concurrent.TimeUnit
 
 private const val ARTIST_PAGE = 100
 private const val ARTIST_PARALLEL = 4
+private const val ARTIST_TIMEOUT_MS = 25_000L
 
 data class ArtistPage(
     val info: ArtistLite,
@@ -60,35 +62,40 @@ object ArtistApi {
     }
 
     private suspend fun pagedItems(vm: MainVM, path: String): List<JSONObject> {
-    suspend fun page(start: Int): JSONObject = withContext(Dispatchers.IO) {
-        val s = vm.store
-        val req = Request.Builder()
-            .url(s.server + path + "&StartIndex=" + start + "&Limit=" + ARTIST_PAGE)
-            .header("Authorization", authValue(s.deviceId, s.token))
-            .build()
-        client.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw HttpError(r.code, "HTTP " + r.code)
-            JSONObject(r.body?.string().orEmpty())
+        suspend fun page(start: Int): JSONObject = withContext(Dispatchers.IO) {
+            val s = vm.store
+            val url = s.server + path + "&StartIndex=" + start + "&Limit=" + ARTIST_PAGE
+            val t0 = System.currentTimeMillis()
+            Logs.v("artist", "Requesting " + redact(url))
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", authValue(s.deviceId, s.token))
+                .build()
+            client.newCall(req).execute().use { r ->
+                val t = r.body?.string().orEmpty()
+                Logs.v("http", "GET " + redact(url) + " -> " + r.code + " in " + (System.currentTimeMillis() - t0) + " ms, " + t.length + " chars")
+                if (!r.isSuccessful) throw HttpError(r.code, "HTTP " + r.code)
+                JSONObject(t)
+            }
         }
+        fun itemsOf(o: JSONObject): List<JSONObject> {
+            val arr = o.optJSONArray("Items") ?: return emptyList()
+            return (0 until arr.length()).map { arr.getJSONObject(it) }
+        }
+        val first = page(0)
+        val head = itemsOf(first)
+        val total = first.optInt("TotalRecordCount", head.size)
+        if (head.size >= total || head.isEmpty()) return head
+        val gate = Semaphore(ARTIST_PARALLEL)
+        val rest = coroutineScope {
+            (head.size until total step ARTIST_PAGE).map { start ->
+                async { gate.withPermit { itemsOf(page(start)) } }
+            }.awaitAll()
+        }
+        return head + rest.flatten()
     }
-    fun itemsOf(o: JSONObject): List<JSONObject> {
-        val arr = o.optJSONArray("Items") ?: return emptyList()
-        return (0 until arr.length()).map { arr.getJSONObject(it) }
-    }
-    val first = page(0)
-    val head = itemsOf(first)
-    val total = first.optInt("TotalRecordCount", head.size)
-    if (head.size >= total || head.isEmpty()) return head
-    val gate = Semaphore(ARTIST_PARALLEL)
-    val rest = coroutineScope {
-        (head.size until total step ARTIST_PAGE).map { start ->
-            async { gate.withPermit { itemsOf(page(start)) } }
-        }.awaitAll()
-    }
-    return head + rest.flatten()
-}
 
-private suspend fun <T> safe(tag: String, block: suspend () -> List<T>): List<T> =
+    private suspend fun <T> safe(tag: String, block: suspend () -> List<T>): List<T> =
         try {
             block()
         } catch (e: CancellationException) {
@@ -157,14 +164,27 @@ private suspend fun <T> safe(tag: String, block: suspend () -> List<T>): List<T>
             val albums = vm.dl.albums.map { it.info }.filter { it.artist.contains(a.name, ignoreCase = true) }
             return ArtistPage(a, top, albums)
         }
+        Logs.v("artist", "Opening " + a.name)
         return coroutineScope {
-            val top = async {
+            val albums = async {
+                withTimeoutOrNull(ARTIST_TIMEOUT_MS) { safe("albums") { albums(vm, a.id) } }
+                    ?: run {
+                        Logs.w("artist", "Albums for ${a.name} timed out")
+                        emptyList<AlbumLite>()
+                    }
+            }
+            val top = withTimeoutOrNull(ARTIST_TIMEOUT_MS) {
                 safe("top songs") {
                     j?.tracksQuery("ArtistIds=${enc(a.id)}&SortBy=PlayCount,SortName&SortOrder=Descending,Ascending&Limit=10").orEmpty()
                 }
+            } ?: run {
+                Logs.w("artist", "Top songs for ${a.name} timed out")
+                emptyList<TrackLite>()
             }
-            val albums = async { safe("albums") { albums(vm, a.id) } }
-            ArtistPage(a, top.await(), albums.await())
+            if (ArtistNav.page?.info?.name == a.name) ArtistNav.page = ArtistPage(a, top, emptyList(), true)
+            val list = albums.await()
+            Logs.v("artist", "Opened " + a.name + ": " + top.size + " songs, " + list.size + " albums")
+            ArtistPage(a, top, list)
         }
     }
 
