@@ -214,6 +214,12 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
     var showOutput by rememberSaveable { mutableStateOf(false) }
     var drag by remember { mutableStateOf<Float?>(null) }
     val dur = maxOf(vm.duration, 1L).toFloat()
+    val seekAnim = remember { Animatable(0f) }
+    val seekScope = rememberCoroutineScope()
+    var holdUntil by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(vm.position) {
+        if (drag == null && System.currentTimeMillis() > holdUntil && !seekAnim.isRunning) seekAnim.snapTo(vm.position.toFloat())
+    }
     val slabShape = remember { RoundedCornerShape(32.dp) }
     val artShape = remember { RoundedCornerShape(24.dp) }
     val lyricsT by animateFloatAsState(if (showLyrics) 1f else 0f, tween(560, easing = FastOutSlowInEasing), label = "lyricsT")
@@ -320,10 +326,17 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                             TrackMenuButton(vm)
                         }
                         Slider(
-                            value = (drag ?: vm.position.toFloat()).coerceIn(0f, dur),
-                            onValueChange = { drag = it },
+                            value = seekAnim.value.coerceIn(0f, dur),
+                            onValueChange = { v ->
+                                val jump = drag == null && kotlin.math.abs(v - seekAnim.value) > dur * 0.02f
+                                seekScope.launch {
+                                    if (jump) seekAnim.animateTo(v, tween(220, easing = FastOutSlowInEasing)) else seekAnim.snapTo(v)
+                                }
+                                drag = v
+                            },
                             onValueChangeFinished = {
                                 drag?.let { vm.seek(it.toLong()) }
+                                holdUntil = System.currentTimeMillis() + 1200L
                                 drag = null
                             },
                             valueRange = 0f..dur,

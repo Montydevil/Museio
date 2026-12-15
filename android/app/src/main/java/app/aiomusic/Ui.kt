@@ -243,6 +243,13 @@ fun LoginScreen(vm: MainVM) {
     var user by remember { mutableStateOf(vm.store.userName) }
     var pass by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val loginScroll = rememberScrollState()
+    LaunchedEffect(showPw) {
+        if (showPw) {
+            delay(160)
+            loginScroll.animateScrollTo(loginScroll.maxValue)
+        }
+    }
 
     fun verify() {
         if (checking) return
@@ -304,7 +311,7 @@ fun LoginScreen(vm: MainVM) {
     }
 
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(loginScroll).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(40.dp))
