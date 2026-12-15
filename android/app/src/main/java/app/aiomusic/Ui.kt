@@ -1013,7 +1013,7 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
                     }
                     Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
-                        if (vm.dl.files.containsKey(t.id)) DownloadedMark()
+                        TrackDlMark(vm, t.id)
                     }
             }
             HorizontalDivider(Modifier.padding(start = 16.dp))
@@ -1047,7 +1047,7 @@ fun SearchTrackRow(vm: MainVM, t: TrackLite, playing: Boolean, onClick: () -> Un
         }
         Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
-            if (vm.dl.files.containsKey(t.id)) DownloadedMark()
+            TrackDlMark(vm, t.id)
         }
         TrackRowMenu(vm, t)
     }
@@ -1338,7 +1338,7 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
                     }
                     Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
-                        if (vm.dl.files.containsKey(t.id)) DownloadedMark()
+                        TrackDlMark(vm, t.id)
                     }
             }
             HorizontalDivider(Modifier.padding(start = 16.dp))
@@ -1422,11 +1422,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                 Text(t.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                 Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
-                    if (prog != null) {
-                        CircularProgressIndicator(progress = prog, modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = acc)
-                    } else if (has) {
-                        DownloadedMark()
-                    }
+                    TrackDlMark(vm, t.id)
                 }
             }
             HorizontalDivider(Modifier.padding(start = 16.dp))

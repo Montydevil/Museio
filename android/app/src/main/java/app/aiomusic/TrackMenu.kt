@@ -157,7 +157,7 @@ fun TrackMenuButton(vm: MainVM) {
 @Composable
 fun TrackRowMenu(vm: MainVM, t: TrackLite) {
     var open by remember { mutableStateOf(false) }
-    IconButton(onClick = { open = true }, modifier = Modifier.size(48.dp)) {
+    IconButton(onClick = { open = true }, enabled = !vm.dl.progress.containsKey(t.id), modifier = Modifier.size(48.dp)) {
         Icon(Icons.Filled.MoreVert, "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (open) TrackMenuSheet(vm, MenuTrack(t.id, t.title, t.artist, t.album, t.cover)) { open = false }
@@ -185,6 +185,10 @@ private fun TrackMenuSheet(vm: MainVM, track: MenuTrack?, onClose: () -> Unit) {
     val jelly = rememberJelly(vm)
     val mt = remember { track ?: MenuTrack(vm.nowId, vm.nowTitle, vm.nowArtist, vm.nowAlbum, vm.nowArt) }
     val trackId = mt.id
+    if (vm.dl.progress.containsKey(mt.id)) {
+        LaunchedEffect(Unit) { onClose() }
+        return
+    }
     var page by remember { mutableStateOf(MenuPage.MENU) }
     var info by remember { mutableStateOf<NowDetails?>(null) }
     var naming by remember { mutableStateOf(false) }
@@ -355,5 +359,5 @@ fun trackMenuGesture(vm: MainVM, track: TrackLite, onClick: () -> Unit): Modifie
     if (open) {
         TrackMenuSheet(vm, MenuTrack(track.id, track.title, track.artist, track.album, track.cover)) { open = false }
     }
-    return Modifier.combinedClickable(onClick = onClick, onLongClickLabel = "More options", onLongClick = { open = true })
+    return Modifier.combinedClickable(onClick = onClick, onLongClickLabel = "More options", onLongClick = { if (!vm.dl.progress.containsKey(track.id)) open = true })
 }
