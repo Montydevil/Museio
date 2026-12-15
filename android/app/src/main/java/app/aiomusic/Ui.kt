@@ -672,7 +672,7 @@ fun DownloadsScreen(vm: MainVM) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = { vm.removeAlbumDownload(d.info.id) }) {
+                    IconButton(modifier = Modifier.size(48.dp), onClick = { vm.removeAlbumDownload(d.info.id) }) {
                         Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error)
                     }
                 }

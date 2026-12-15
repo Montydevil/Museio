@@ -157,7 +157,7 @@ fun TrackMenuButton(vm: MainVM) {
 @Composable
 fun TrackRowMenu(vm: MainVM, t: TrackLite) {
     var open by remember { mutableStateOf(false) }
-    IconButton(onClick = { open = true }, modifier = Modifier.size(40.dp)) {
+    IconButton(onClick = { open = true }, modifier = Modifier.size(48.dp)) {
         Icon(Icons.Filled.MoreVert, "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (open) TrackMenuSheet(vm, MenuTrack(t.id, t.title, t.artist, t.album, t.cover)) { open = false }
