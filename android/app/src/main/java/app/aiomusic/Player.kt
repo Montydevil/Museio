@@ -310,6 +310,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                                     tint = if (vm.nowFav) glow else Color.White,
                                 )
                             }
+                            TrackMenuButton(vm)
                         }
                         Slider(
                             value = (drag ?: vm.position.toFloat()).coerceIn(0f, dur),
