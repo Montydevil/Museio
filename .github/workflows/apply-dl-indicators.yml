@@ -1,0 +1,52 @@
+name: Apply track download indicators
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-dl-indicators.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          NL = chr(10)
+          d = Path('android/app/src/main/java/app/aiomusic')
+
+          ui = d / 'Ui.kt'
+          s = ui.read_text()
+          a = 'if (vm.dl.files.containsKey(t.id)) DownloadedMark()'
+          assert s.count(a) == 3, s.count(a)
+          s = s.replace(a, 'TrackDlMark(vm, t.id)')
+          pat = re.compile(r'if [(]prog != null[)] [{].*?[}] else if [(]has[)] [{].*?[}]', re.DOTALL)
+          assert len(pat.findall(s)) == 1
+          s = pat.sub('TrackDlMark(vm, t.id)', s)
+          ui.write_text(s)
+
+          tm = d / 'TrackMenu.kt'
+          s = tm.read_text()
+          old = 'IconButton(onClick = { open = true }, modifier = Modifier.size(48.dp)) {'
+          assert s.count(old) == 1
+          s = s.replace(old, 'IconButton(onClick = { open = true }, enabled = !vm.dl.progress.containsKey(t.id), modifier = Modifier.size(48.dp)) {')
+          old = '    val trackId = mt.id' + NL
+          assert s.count(old) == 1
+          guard = '    if (vm.dl.progress.containsKey(mt.id)) {' + NL + '        LaunchedEffect(Unit) { onClose() }' + NL + '        return' + NL + '    }' + NL
+          s = s.replace(old, old + guard)
+          old = 'onLongClick = { open = true })'
+          assert s.count(old) == 1
+          s = s.replace(old, 'onLongClick = { if (!vm.dl.progress.containsKey(track.id)) open = true })')
+          tm.write_text(s)
+          PY
+          git rm -q --ignore-unmatch scan.txt
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A android
+          git commit -m 'Per-track download ring, global downloaded mark, no menu while downloading'
+          git push origin HEAD:main
