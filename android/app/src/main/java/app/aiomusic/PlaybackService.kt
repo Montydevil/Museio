@@ -7,11 +7,14 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.DefaultMediaItemConverter
+import androidx.media3.cast.MediaItemConverter
 import androidx.media3.cast.SessionAvailabilityListener
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -20,6 +23,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.android.gms.cast.MediaQueueItem
 import com.google.android.gms.cast.framework.CastContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +50,16 @@ class PlaybackService : MediaSessionService() {
     private var savedShuffle = false
     private var swapping = false
     private var ticks = 0
+    private var castStart = 0
+    private var castCount = 0
+
+    private val castConverter = object : MediaItemConverter {
+        private val base = DefaultMediaItemConverter()
+
+        override fun toMediaQueueItem(mediaItem: MediaItem): MediaQueueItem = base.toMediaQueueItem(castItem(mediaItem))
+
+        override fun toMediaItem(item: MediaQueueItem): MediaItem = base.toMediaItem(item)
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -73,6 +87,10 @@ class PlaybackService : MediaSessionService() {
                     ) persist()
                 }
             }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Logs.e("player", "Playback error ${error.errorCodeName}: ${error.message}")
         }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -121,18 +139,23 @@ class PlaybackService : MediaSessionService() {
         if (swapping) return
         val p = session?.player ?: return
         if (p.mediaItemCount == 0) return
-        if (full || p.mediaItemCount != savedItems.size) {
-            if (p === exo) {
+        if (p === exo) {
+            if (full || p.mediaItemCount != savedItems.size) {
                 savedItems = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
-            } else {
+            }
+            savedIndex = p.currentMediaItemIndex.coerceAtLeast(0)
+        } else {
+            if (p.mediaItemCount != castCount) {
                 val byId = savedItems.associateBy { it.mediaId }
                 savedItems = (0 until p.mediaItemCount).map { i ->
                     val m = p.getMediaItemAt(i)
                     byId[m.mediaId] ?: m
                 }
+                castStart = 0
+                castCount = savedItems.size
             }
+            savedIndex = (castStart + p.currentMediaItemIndex).coerceAtLeast(0)
         }
-        savedIndex = p.currentMediaItemIndex.coerceAtLeast(0)
         savedPos = p.currentPosition.coerceAtLeast(0L)
         savedPlay = p.playWhenReady
         savedRepeat = p.repeatMode
@@ -209,7 +232,7 @@ class PlaybackService : MediaSessionService() {
     private fun initCast() {
         try {
             val cc = CastContext.getSharedInstance(applicationContext)
-            val cp = CastPlayer(cc)
+            val cp = CastPlayer(cc, castConverter)
             cp.addListener(listener)
             cp.setSessionAvailabilityListener(object : SessionAvailabilityListener {
                 override fun onCastSessionAvailable() {
@@ -241,15 +264,24 @@ class PlaybackService : MediaSessionService() {
         if (from === to) return
         capture(true)
         swapping = true
+        var play = savedPlay
         try {
             val items = savedItems
             val index = savedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
             val pos = savedPos
-            val play = if (from.mediaItemCount > 0) from.playWhenReady else savedPlay
+            play = if (from.mediaItemCount > 0) from.playWhenReady else savedPlay
             from.pause()
             if (items.isNotEmpty()) {
-                val list = if (to === cast) items.map { castItem(it) } else items
-                to.setMediaItems(list, index, pos)
+                if (to === cast) {
+                    val end = (index + CAST_WINDOW).coerceAtMost(items.size)
+                    val list = items.subList(index, end)
+                    castStart = index
+                    castCount = list.size
+                    Logs.i("cast", "Sending ${list.size} of ${items.size} tracks to the Cast device")
+                    to.setMediaItems(list, 0, pos)
+                } else {
+                    to.setMediaItems(items, index, pos)
+                }
                 to.repeatMode = savedRepeat
                 to.shuffleModeEnabled = savedShuffle
                 to.playWhenReady = play
@@ -258,6 +290,13 @@ class PlaybackService : MediaSessionService() {
             from.stop()
             from.clearMediaItems()
             s.player = to
+        } catch (e: Exception) {
+            Logs.e("cast", "Could not switch output: ${e.javaClass.simpleName}: ${e.message}")
+            try {
+                from.playWhenReady = play
+            } catch (_: Exception) {
+            }
+            return
         } finally {
             swapping = false
         }
@@ -354,5 +393,6 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_PLAY_PAUSE = "app.museio.widget.PLAY_PAUSE"
         const val ACTION_NEXT = "app.museio.widget.NEXT"
         const val ACTION_PREV = "app.museio.widget.PREV"
+        private const val CAST_WINDOW = 200
     }
 }
