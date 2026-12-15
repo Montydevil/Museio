@@ -1,0 +1,210 @@
+name: Apply playlist cache
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch sources
+        run: |
+          python3 - <<'PY'
+          import pathlib
+
+          base = 'android/app/src/main/java/app/aiomusic/'
+
+          def patch(path, pairs):
+              p = pathlib.Path(path)
+              s = p.read_text()
+              for old, new in pairs:
+                  assert s.count(old) == 1, (path, old[:70], s.count(old))
+                  s = s.replace(old, new)
+              p.write_text(s)
+
+          disk = '''class Jelly(private val l: Login, private val deviceId: String, private val cacheDir: File? = null) {
+              private val playlistCache = ConcurrentHashMap<String, List<TrackLite>>()
+
+              private fun cacheFile(name: String): File? {
+                  val d = cacheDir ?: return null
+                  d.mkdirs()
+                  return File(d, "${l.server.hashCode()}_${l.userId}_$name.json")
+              }
+
+              private fun writeCache(name: String, json: String) {
+                  val f = cacheFile(name) ?: return
+                  try {
+                      val tmp = File(f.parentFile, f.name + ".tmp")
+                      tmp.writeText(json)
+                      if (!tmp.renameTo(f)) {
+                          f.writeText(json)
+                          tmp.delete()
+                      }
+                  } catch (e: Exception) {
+                      Logs.w("cache", "Could not save $name: ${e.message}")
+                  }
+              }
+
+              private fun tracksJson(list: List<TrackLite>): String {
+                  val a = JSONArray()
+                  list.forEach { t ->
+                      a.put(
+                          JSONObject().put("id", t.id).put("title", t.title).put("artist", t.artist)
+                              .put("album", t.album).put("albumId", t.albumId).put("len", t.lengthMs ?: -1L)
+                              .put("genres", JSONArray(t.genres)).put("artistIds", JSONArray(t.artistIds)),
+                      )
+                  }
+                  return a.toString()
+              }
+
+              private fun tracksFrom(json: String): List<TrackLite> {
+                  val a = JSONArray(json)
+                  return (0 until a.length()).map { i ->
+                      val o = a.getJSONObject(i)
+                      val g = o.optJSONArray("genres")
+                      val ai = o.optJSONArray("artistIds")
+                      val albumId = o.getString("albumId")
+                      TrackLite(
+                          o.getString("id"), o.optString("title"), o.optString("artist"), o.optString("album"),
+                          albumId, img(albumId),
+                          o.optLong("len", -1L).takeIf { it >= 0 },
+                          if (g == null) emptyList() else (0 until g.length()).map { g.getString(it) },
+                          if (ai == null) emptyList() else (0 until ai.length()).map { ai.getString(it) },
+                      )
+                  }
+              }
+
+              fun cachedPlaylist(id: String): List<TrackLite>? {
+                  playlistCache[id]?.let { return it }
+                  val f = cacheFile("pl_$id") ?: return null
+                  if (!f.exists()) return null
+                  return try {
+                      tracksFrom(f.readText()).also { playlistCache[id] = it }
+                  } catch (e: Exception) {
+                      Logs.w("cache", "Saved playlist unreadable: ${e.message}")
+                      null
+                  }
+              }
+
+              fun cachedPlaylists(): List<PlaylistLite>? {
+                  val f = cacheFile("playlists") ?: return null
+                  if (!f.exists()) return null
+                  return try {
+                      val a = JSONArray(f.readText())
+                      (0 until a.length()).map { i ->
+                          val o = a.getJSONObject(i)
+                          val id = o.getString("id")
+                          PlaylistLite(id, o.optString("name"), img(id), o.optInt("count", 0))
+                      }
+                  } catch (e: Exception) {
+                      null
+                  }
+              }
+          '''
+
+          refresh = '''    suspend fun refreshPlaylist(id: String, onHead: (List<TrackLite>) -> Unit = {}): List<TrackLite> {
+                  val fresh = fetchPlaylist(id, onHead)
+                  playlistCache[id] = fresh
+                  writeCache("pl_$id", tracksJson(fresh))
+                  return fresh
+              }
+
+              suspend fun playlistTracks(id: String): List<TrackLite> {
+          '''
+
+          lists = '''    suspend fun playlists(): List<PlaylistLite> {
+                  val list = fetchPlaylists()
+                  val a = JSONArray()
+                  list.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("count", it.count)) }
+                  writeCache("playlists", a.toString())
+                  return list
+              }
+
+              private suspend fun fetchPlaylists(): List<PlaylistLite> =
+          '''
+
+          patch(base + 'Api.kt', [
+              ('import org.json.JSONObject\nimport java.io.IOException\n',
+               'import org.json.JSONArray\nimport org.json.JSONObject\nimport java.io.File\nimport java.io.IOException\n'),
+              ('class Jelly(private val l: Login, private val deviceId: String) {\n    private val playlistCache = ConcurrentHashMap<String, List<TrackLite>>()\n',
+               disk),
+              ('    suspend fun playlists(): List<PlaylistLite> =\n', lists),
+              ('    private suspend fun fetchPlaylist(id: String): List<TrackLite> {\n',
+               '    private suspend fun fetchPlaylist(id: String, onHead: (List<TrackLite>) -> Unit = {}): List<TrackLite> {\n'),
+              ('        if (head.size >= total || head.isEmpty()) return head\n',
+               '        if (head.size >= total || head.isEmpty()) return head\n        onHead(head)\n'),
+              ('        val cached = playlistCache[id]\n        if (cached != null) {\n',
+               '        val cached = cachedPlaylist(id)\n        if (cached != null) {\n'),
+              ('                    playlistCache[id] = fetchPlaylist(id)\n',
+               '                    refreshPlaylist(id)\n'),
+              ('        val fresh = fetchPlaylist(id)\n        playlistCache[id] = fresh\n        return fresh\n',
+               '        return refreshPlaylist(id)\n'),
+              ('    suspend fun playlistTracks(id: String): List<TrackLite> {\n', refresh),
+          ])
+
+          open_pl = '''    fun openPlaylist(p: PlaylistLite) {
+                  status = ""
+                  val j = jelly ?: return
+                  val saved = j.cachedPlaylist(p.id)
+                  playlist = PlaylistFull(p, saved ?: emptyList())
+                  if (offline) return
+                  viewModelScope.launch {
+                      try {
+                          val fresh = j.refreshPlaylist(p.id) { head ->
+                              if (saved == null && playlist?.info?.id == p.id) playlist = PlaylistFull(p, head)
+                          }
+                          if (playlist?.info?.id == p.id) playlist = PlaylistFull(p, fresh)
+                          Logs.v("browse", "Opened playlist ${p.name}: ${fresh.size} tracks")
+                      } catch (e: CancellationException) {
+                          throw e
+                      } catch (e: Exception) {
+                          if (saved == null) {
+                              if (playlist?.info?.id == p.id) playlist = null
+                              fail(e)
+                          } else {
+                              Logs.w("browse", "Showing saved playlist ${p.name}: ${e.message}")
+                          }
+                      }
+                  }
+              }
+          '''
+
+          old_open = '''    fun openPlaylist(p: PlaylistLite) {
+                  status = ""
+                  val j = jelly ?: return
+                  viewModelScope.launch {
+                      try {
+                          playlist = PlaylistFull(p, j.playlistTracks(p.id))
+                          Logs.v("browse", "Opened playlist ${p.name}")
+                      } catch (e: CancellationException) {
+                          throw e
+                      } catch (e: Exception) {
+                          fail(e)
+                      }
+                  }
+              }
+          '''
+
+          vm = pathlib.Path(base + 'MainVM.kt')
+          s = vm.read_text()
+          assert 'jelly = Jelly(l, store.deviceId)' in s
+          s = s.replace('jelly = Jelly(l, store.deviceId)', 'jelly = Jelly(l, store.deviceId, File(getApplication<Application>().filesDir, "cache"))')
+          vm.write_text(s)
+
+          patch(base + 'MainVM.kt', [
+              ('        val j = jelly ?: return\n        viewModelScope.launch {\n            try {\n                playlists = j.playlists()\n',
+               '        val j = jelly ?: return\n        if (playlists.isEmpty()) j.cachedPlaylists()?.let { playlists = it }\n        viewModelScope.launch {\n            try {\n                playlists = j.playlists()\n'),
+              (old_open, open_pl),
+          ])
+          PY
+      - name: Commit
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A
+          git commit -m "Apply: permanent playlist cache and instant playlist open"
+          git push
