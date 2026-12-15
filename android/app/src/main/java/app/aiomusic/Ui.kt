@@ -1418,6 +1418,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                     IconButton(onClick = { vm.album = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
                     Spacer(Modifier.weight(1f))
                     SearchToggle(searching) { searching = !searching; if (!searching) q = "" }
+                    FavoriteToggle(vm, info.id)
                     DownloadAction(vm, info.title) { planForAlbum(vm, a) }
                 }
                 AsyncImage(
