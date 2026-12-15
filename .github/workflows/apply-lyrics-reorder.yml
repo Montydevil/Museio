@@ -1,0 +1,82 @@
+name: Apply lyrics layout and playlist reorder
+
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-lyrics-reorder.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Edit Player.kt and Ui.kt
+        run: |
+          python3 - <<'PY'
+          import re
+          PP = 'android/app/src/main/java/app/aiomusic/Player.kt'
+          UP = 'android/app/src/main/java/app/aiomusic/Ui.kt'
+          p = open(PP, encoding='utf-8').read()
+          u = open(UP, encoding='utf-8').read()
+          notes = []
+          errors = []
+          if '(18f * lyricsT)' not in p:
+              reps = [
+                  ('Modifier.fillMaxSize().systemBarsPadding().padding(10.dp)',
+                   'Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = (10f * (1f - lyricsT)).dp, vertical = 10.dp)'),
+                  ('Modifier.fillMaxSize().padding(horizontal = 20.dp),',
+                   'Modifier.fillMaxSize().padding(horizontal = (20f - 18f * lyricsT).dp),'),
+                  ('Modifier.fillMaxWidth().shrinkLayout(0.8f) { lyricsT },',
+                   'Modifier.fillMaxWidth().padding(horizontal = (18f * lyricsT).dp).shrinkLayout(0.8f) { lyricsT },'),
+                  ('Modifier.fillMaxSize().graphicsLayer {\n                                    val t = lyricsT',
+                   'Modifier.fillMaxSize().clickable { showLyrics = false }.graphicsLayer {\n                                    val t = lyricsT'),
+                  ('BackHandler(enabled = showOutput) { showOutput = false }',
+                   'BackHandler(enabled = showOutput) { showOutput = false }\n    BackHandler(enabled = showLyrics && !showOutput) { showLyrics = false }'),
+                  ('CarvedLine(Modifier.padding(top = 6.dp))\n                    Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {',
+                   'if (showLyrics) {\n                        Spacer(Modifier.height(14.dp))\n                    } else {\n                    CarvedLine(Modifier.padding(top = 6.dp))\n                    Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {'),
+                  ('Modifier.weight(1f)) { showLyrics = !showLyrics }\n                    }\n',
+                   'Modifier.weight(1f)) { showLyrics = !showLyrics }\n                    }\n                    }\n'),
+              ]
+              ok = True
+              for old, new in reps:
+                  if p.count(old) != 1:
+                      errors.append('Player.kt pattern not found: ' + old[:60])
+                      ok = False
+              if ok:
+                  for old, new in reps:
+                      p = p.replace(old, new)
+                  open(PP, 'w', encoding='utf-8').write(p)
+                  notes.append('lyrics layout')
+          if 'PlaylistsRow(vm)' not in u:
+              pat = re.compile(r'LazyRow\([^\n]*\) \{\n\s*items\(vm\.playlists\) \{ (\w+) -> MixCard\(\1\.name, \1\.count, listOf\(\1\.cover\)\) \{ ([^\n]*?) \} \}\n\s*\}')
+              m = pat.search(u)
+              if m:
+                  u = u[:m.start()] + 'PlaylistsRow(vm) { ' + m.group(1) + ' -> ' + m.group(2) + ' }' + u[m.end():]
+                  open(UP, 'w', encoding='utf-8').write(u)
+                  notes.append('playlist reorder')
+              else:
+                  errors.append('Playlists row not found in Ui.kt')
+          open('/tmp/note.txt', 'w').write(', '.join(notes))
+          open('/tmp/errors.txt', 'w').write('; '.join(errors))
+          PY
+      - name: Commit
+        run: |
+          NOTE=$(cat /tmp/note.txt)
+          ERR=$(cat /tmp/errors.txt)
+          if [ -n "$NOTE" ]; then
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add android/app/src/main/java/app/aiomusic/Player.kt android/app/src/main/java/app/aiomusic/Ui.kt
+            git commit -m "Apply: $NOTE"
+            git push origin HEAD:main
+          fi
+          if [ -n "$ERR" ]; then
+            echo "FAILED: $ERR"
+            exit 1
+          fi
