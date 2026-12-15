@@ -1,0 +1,206 @@
+name: Apply multiple trending countries
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          base = Path('android/app/src/main/java/app/aiomusic')
+
+          def edit(s, old, new):
+              assert s.count(old) == 1, old
+              return s.replace(old, new)
+
+          f = base / 'Taste.kt'
+          s = f.read_text()
+          s = edit(s, '''    fun country(ctx: Context): String = p(ctx).getString("country", "") ?: ""
+          ''', '''    fun country(ctx: Context): String = p(ctx).getString("country", "") ?: ""
+
+              fun countries(ctx: Context): List<String> =
+                  country(ctx).split(',').map { it.trim().uppercase() }.filter { it.length == 2 }.distinct()
+
+              fun setCountries(ctx: Context, codes: List<String>) {
+                  p(ctx).edit().putString("country", codes.joinToString(",")).apply()
+              }
+          ''')
+          f.write_text(s)
+
+          f = base / 'MainVM.kt'
+          s = f.read_text()
+          s = edit(s, '''    var country by mutableStateOf(LocalPrefs.country(app))
+          ''', '''    var countries by mutableStateOf(LocalPrefs.countries(app))
+              val country: String get() = countries.firstOrNull().orEmpty()
+              var trendByCountry by mutableStateOf<List<CountryTrend>>(emptyList())
+          ''')
+          s = edit(s, '''                if (country.isNotEmpty()) {
+                      val c = trend("c_" + country.lowercase())
+                      trendLocal = c.first
+                      trendLocalMsg = c.second
+                  } else {
+                      trendLocal = emptyList()
+                      trendLocalMsg = ""
+                  }
+          ''', '''                val out = mutableListOf<CountryTrend>()
+                  for (code in countries) {
+                      val c = trend("c_" + code.lowercase())
+                      out.add(CountryTrend(code, c.first, c.second))
+                  }
+                  trendByCountry = out
+                  trendLocal = out.firstOrNull()?.tracks.orEmpty()
+                  trendLocalMsg = out.firstOrNull()?.msg.orEmpty()
+          ''')
+          s = edit(s, '''    @JvmName("chooseCountry")
+              fun setCountry(code: String) {
+                  val ctx = getApplication<Application>()
+                  val old = country
+                  if (old.isNotEmpty() && old != code) {
+                      LocalPrefs.dropChart(ctx, "c_" + old.lowercase())
+                      LocalPrefs.dropChart(ctx, "m_c_" + old.lowercase())
+                  }
+                  LocalPrefs.setCountry(ctx, code)
+                  country = code
+                  trendLocal = emptyList()
+                  trendLocalMsg = ""
+                  Logs.i("settings", if (code.isEmpty()) "Local chart country removed" else "Local chart country set")
+                  if (code.isNotEmpty()) loadTrending()
+              }
+          ''', '''    fun addCountry(code: String) {
+                  if (code.isEmpty() || countries.contains(code)) return
+                  val ctx = getApplication<Application>()
+                  countries = countries + code
+                  LocalPrefs.setCountries(ctx, countries)
+                  Logs.i("settings", "Trending country added")
+                  loadTrending()
+              }
+
+              fun removeCountry(code: String) {
+                  val ctx = getApplication<Application>()
+                  LocalPrefs.dropChart(ctx, "c_" + code.lowercase())
+                  LocalPrefs.dropChart(ctx, "m_c_" + code.lowercase())
+                  countries = countries.filter { it != code }
+                  LocalPrefs.setCountries(ctx, countries)
+                  trendByCountry = trendByCountry.filter { it.code != code }
+                  trendLocal = trendByCountry.firstOrNull()?.tracks.orEmpty()
+                  trendLocalMsg = trendByCountry.firstOrNull()?.msg.orEmpty()
+                  Logs.i("settings", "Trending country removed")
+              }
+          ''')
+          f.write_text(s)
+
+          f = base / 'Ui.kt'
+          s = f.read_text()
+          s = edit(s, '''        if (vm.country.isNotEmpty()) add(mix("mix:local", "Trending - ${Charts.countryName(vm.country)}", vm.trendLocal))
+          ''', '''        for (t in vm.trendByCountry) add(mix("mix:local:" + t.code, "Trending - ${Charts.countryName(t.code)}", t.tracks))
+          ''')
+          s = edit(s, '''        CountryDropdown(vm)
+                  if (vm.country.isNotEmpty()) {
+                      TextButton(onClick = { vm.setCountry("") }) { Text("Remove country", color = MaterialTheme.colorScheme.error) }
+                  }
+          ''', '''        TrendingCountries(vm)
+          ''')
+          a = s.index('@Composable\nfun CountryDropdown')
+          b = s.index('@Composable\nfun SettingsScreen')
+          assert a < b
+          s = s[:a] + s[b:]
+          f.write_text(s)
+
+          (base / 'TrendingCountries.kt').write_text('''package app.aiomusic
+
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedTextField
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+
+          data class CountryTrend(val code: String, val tracks: List<TrackLite>, val msg: String)
+
+          @Composable
+          fun TrendingCountries(vm: MainVM) {
+              var adding by remember { mutableStateOf(false) }
+              var query by remember { mutableStateOf("") }
+              val all = remember { Charts.countries() }
+              val shown = all.filter { it.first !in vm.countries && (query.isBlank() || it.second.contains(query.trim(), ignoreCase = true)) }
+              val rowShape = RoundedCornerShape(14.dp)
+              Column(Modifier.fillMaxWidth()) {
+                  vm.countries.forEach { code ->
+                      Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                          Text(Charts.countryName(code), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                          TextButton(onClick = { vm.removeCountry(code) }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                      }
+                  }
+                  TextButton(onClick = { adding = !adding; query = "" }) {
+                      Text(
+                          if (adding) "Cancel" else if (vm.countries.isEmpty()) "Add a country" else "Add another country",
+                          color = acc,
+                      )
+                  }
+                  if (adding) {
+                      OutlinedTextField(
+                          value = query, onValueChange = { query = it },
+                          label = { Text("Country") },
+                          placeholder = { Text("Type to search") },
+                          singleLine = true,
+                          modifier = Modifier.fillMaxWidth(),
+                      )
+                      Spacer(Modifier.height(8.dp))
+                      Column(
+                          Modifier.fillMaxWidth().heightIn(max = 280.dp)
+                              .clip(RoundedCornerShape(20.dp))
+                              .background(Color(0xFF1B1B20).copy(alpha = 0.86f))
+                              .verticalScroll(rememberScrollState())
+                              .padding(8.dp),
+                      ) {
+                          if (shown.isEmpty()) {
+                              Text("No matching country", color = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(12.dp))
+                          }
+                          shown.forEach { (code, name) ->
+                              Row(
+                                  Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                                      .clip(rowShape)
+                                      .background(Color.White.copy(alpha = 0.07f))
+                                      .clickable {
+                                          vm.addCountry(code)
+                                          adding = false
+                                          query = ""
+                                      }
+                                      .padding(horizontal = 14.dp, vertical = 12.dp),
+                                  verticalAlignment = Alignment.CenterVertically,
+                              ) {
+                                  Text(
+                                      name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Normal,
+                                      maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                                  )
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          ''')
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add android/app/src/main/java/app/aiomusic
+          git commit -m 'Allow several trending countries'
+          git push origin HEAD:main
