@@ -12,12 +12,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -144,20 +144,20 @@ fun HomeHeader(state: LazyListState, server: String, modifier: Modifier = Modifi
                     )
                 }
             }
-            
-            
-            = null && vm.error.isNotEmpty() && !vm.offline && t < 0.8f) {
-            er(Modifier.width(10.dp))
-            inedButton(
-            onClick = { vm.loadHome() },
-            enabled = !vm.loadingHome,
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = acc),
-            modifier = Modifier.height(34.dp),
-            
-            Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp), tint = acc)
-            Spacer(Modifier.width(4.dp))
-            Text(if (vm.loadingHome) "Connecting..." else "Reconnect", fontSize = 12.sp, color = acc)
-            
-            
-            Info) ServerInfoDialog(server) { showInfo = false }
-            
+        }
+        if (vm != null && vm.error.isNotEmpty() && !vm.offline && t < 0.8f) {
+            Spacer(Modifier.width(10.dp))
+            OutlinedButton(
+                onClick = { vm.loadHome() },
+                enabled = !vm.loadingHome,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = acc),
+                modifier = Modifier.height(34.dp),
+            ) {
+                Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp), tint = acc)
+                Spacer(Modifier.width(4.dp))
+                Text(if (vm.loadingHome) "Connecting..." else "Reconnect", fontSize = 12.sp, color = acc)
+            }
+        }
+    }
+    if (showInfo) ServerInfoDialog(server) { showInfo = false }
+}
