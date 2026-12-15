@@ -124,12 +124,12 @@ object ArtistApi {
 
     private fun matches(t: TrackLite, name: String): Boolean = t.artist.contains(name, ignoreCase = true)
 
-    suspend fun topArtists(vm: MainVM): List<ArtistLite> {
-        if (vm.offline) return localTop(vm)
+    suspend fun topArtists(vm: MainVM, limit: Int = 12, scan: Int = 300): List<ArtistLite> {
+        if (vm.offline) return localTop(vm, limit)
         val items = getItems(
             vm,
             "/Items?userId=${vm.store.userId}&IncludeItemTypes=Audio&Recursive=true&SortBy=PlayCount&SortOrder=Descending" +
-                "&Filters=IsPlayed&Limit=300&EnableUserData=true",
+                "&Filters=IsPlayed&Limit=$scan&EnableUserData=true",
         )
         val counts = LinkedHashMap<String, Pair<String, Int>>()
         for (o in items) {
@@ -144,7 +144,7 @@ object ArtistApi {
                 counts[id] = Pair(a.optString("Name"), (cur?.second ?: 0) + pc)
             }
         }
-        return counts.entries.sortedByDescending { it.value.second }.take(12)
+        return counts.entries.sortedByDescending { it.value.second }.take(limit)
             .map { ArtistLite(it.key, it.value.first, img(vm, it.key)) }
     }
 
@@ -160,7 +160,7 @@ object ArtistApi {
         }
     }
 
-    private fun localTop(vm: MainVM): List<ArtistLite> {
+    private fun localTop(vm: MainVM, limit: Int = 12): List<ArtistLite> {
         val heard = Taste.load(vm.getApplication<Application>()).values
         val tracks = SearchEngine.localTracks(vm)
         val sums = heard.filter { it.plays > 0 && it.artist.isNotBlank() }
@@ -169,7 +169,7 @@ object ArtistApi {
         return sums.entries
             .filter { e -> tracks.any { it.artist == e.key } }
             .sortedByDescending { it.value }
-            .take(12)
+            .take(limit)
             .map { e -> ArtistLite("", e.key, tracks.firstOrNull { it.artist == e.key }?.cover.orEmpty()) }
     }
 

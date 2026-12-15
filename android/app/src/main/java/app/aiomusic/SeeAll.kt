@@ -55,7 +55,7 @@ fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
             "artists" -> {
                 loading = true
                 try {
-                    artists = ArtistApi.allArtists(vm)
+                    artists = ArtistApi.topArtists(vm, 500, 2000)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
