@@ -1,0 +1,45 @@
+name: Apply track long press
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path('android/app/src/main/java/app/aiomusic')
+          def replace(s, old, new):
+              assert s.count(old) == 1, old
+              return s.replace(old, new, 1)
+          ui = root / 'Ui.kt'
+          menu = root / 'TrackMenu.kt'
+          s = ui.read_text()
+          m = menu.read_text()
+          for call, item in [('vm.playList(p.top, i)', 't'), ('vm.playList(tracks, i)', 't'), ('vm.play(i)', 'TrackLite(t.id, t.title, t.artist, info.title, info.id, info.cover, t.lengthMs, emptyList(), emptyList())')]:
+              s = replace(s, 'Modifier.fillMaxWidth().clickable { ' + call + ' }', 'Modifier.fillMaxWidth().then(trackMenuGesture(vm, ' + item + ') { ' + call + ' })')
+          m = replace(m, 'import androidx.compose.foundation.clickable\n', 'import androidx.compose.foundation.ExperimentalFoundationApi\nimport androidx.compose.foundation.clickable\nimport androidx.compose.foundation.combinedClickable\n')
+          m += '''
+          @OptIn(ExperimentalFoundationApi::class)
+          @Composable
+          fun trackMenuGesture(vm: MainVM, track: TrackLite, onClick: () -> Unit): Modifier {
+              var open by remember(track.id) { mutableStateOf(false) }
+              if (open) {
+                  TrackMenuSheet(vm, MenuTrack(track.id, track.title, track.artist, track.album, track.cover)) { open = false }
+              }
+              return Modifier.combinedClickable(onClick = onClick, onLongClickLabel = "More options", onLongClick = { open = true })
+          }
+          '''
+          ui.write_text(s)
+          menu.write_text(m)
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add android/app/src/main/java/app/aiomusic/{Ui,TrackMenu}.kt
+          git commit -m 'Open the track menu on long press in detail lists'
+          git push origin HEAD:main
