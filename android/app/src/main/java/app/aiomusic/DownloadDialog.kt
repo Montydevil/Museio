@@ -54,11 +54,16 @@ fun planForTracks(vm: MainVM, tracks: List<TrackLite>): DownloadPlan =
     DownloadPlan(tracks.distinctBy { it.id }.map { DlItem(it.id, it.lengthMs ?: 0L) }) { j, f, k -> vm.dl.downloadTracks(j, tracks, f, k) }
 
 @Composable
-fun DownloadAction(vm: MainVM, title: String, load: suspend () -> DownloadPlan) {
+fun DownloadAction(vm: MainVM, title: String, ids: List<String>? = null, load: suspend () -> DownloadPlan) {
     if (vm.offline) return
     var open by remember { mutableStateOf(false) }
+    val have = vm.dl.files.size
+    val done = remember(ids, have) { ids != null && ids.isNotEmpty() && ids.all { vm.dl.files.containsKey(it) } }
     IconButton(onClick = { open = true }) {
-        Icon(Icons.Filled.Download, "Download", tint = acc)
+        DownloadedMark(
+            sizeDp = 24.dp,
+            tint = if (done) acc else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+        )
     }
     if (open) DownloadDialog(vm, title, load) { open = false }
 }

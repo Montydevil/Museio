@@ -1010,8 +1010,11 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
                 Column(Modifier.weight(1f)) {
                     Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                     Text(t.album, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
+                        if (vm.dl.files.containsKey(t.id)) DownloadedMark()
+                    }
             }
             HorizontalDivider(Modifier.padding(start = 16.dp))
         }
@@ -1043,6 +1046,9 @@ fun SearchTrackRow(vm: MainVM, t: TrackLite, playing: Boolean, onClick: () -> Un
             )
         }
         Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
+            if (vm.dl.files.containsKey(t.id)) DownloadedMark()
+        }
         TrackRowMenu(vm, t)
     }
 }
@@ -1285,7 +1291,7 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
                     IconButton(onClick = { vm.playlist = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
                     Spacer(Modifier.weight(1f))
                     SearchToggle(searching) { searching = !searching; if (!searching) q = "" }
-                    DownloadAction(vm, p.info.name) { planForTracks(vm, p.tracks) }
+                    DownloadAction(vm, p.info.name, p.tracks.map { it.id }) { planForTracks(vm, p.tracks) }
                 }
                 MixCover(covers, 220.dp, 10.dp)
                 Spacer(Modifier.height(16.dp))
@@ -1329,8 +1335,11 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
                 Column(Modifier.weight(1f)) {
                     Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                     Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    }
+                    Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
+                        if (vm.dl.files.containsKey(t.id)) DownloadedMark()
+                    }
             }
             HorizontalDivider(Modifier.padding(start = 16.dp))
         }
@@ -1361,7 +1370,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                     Spacer(Modifier.weight(1f))
                     SearchToggle(searching) { searching = !searching; if (!searching) q = "" }
                     FavoriteToggle(vm, info.id)
-                    DownloadAction(vm, info.title) { planForAlbum(vm, a) }
+                    DownloadAction(vm, info.title, a.tracks.map { it.id }) { planForAlbum(vm, a) }
                 }
                 AsyncImage(
                     model = info.cover, contentDescription = null, contentScale = ContentScale.Crop,
@@ -1412,15 +1421,11 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
             Row(Modifier.fillMaxWidth().clickable { vm.play(i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(t.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                 Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
                     if (prog != null) {
-                        CircularProgressIndicator(progress = prog, modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = acc)
+                        CircularProgressIndicator(progress = prog, modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = acc)
                     } else if (has) {
-                        Icon(Icons.Filled.DownloadDone, null, tint = acc, modifier = Modifier.size(20.dp))
-                    } else if (!vm.offline) {
-                        IconButton(onClick = { vm.downloadTrack(t) }, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Filled.Download, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                        }
+                        DownloadedMark()
                     }
                 }
             }
