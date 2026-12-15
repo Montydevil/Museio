@@ -593,7 +593,7 @@ fun LogsScreen(vm: MainVM) {
             OutlinedButton(onClick = { Logs.clear() }) { Text("Clear") }
         }
         Spacer(Modifier.height(8.dp))
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        ScrollbarLazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             items(list) { l ->
                 val c = when (l.level) {
                     "ERROR" -> MaterialTheme.colorScheme.error
@@ -631,7 +631,7 @@ fun DownloadsScreen(vm: MainVM) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp),
             )
         }
-        LazyColumn(Modifier.fillMaxSize()) {
+        ScrollbarLazyColumn(Modifier.fillMaxSize()) {
             items(vm.dl.albums) { d ->
                 Row(
                     Modifier.fillMaxWidth().clickable {
@@ -849,7 +849,7 @@ fun HomeScreen(vm: MainVM) {
             }
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item { Text("Listen Now", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
         if (vm.offline) {
             item { Text("Offline mode. Showing downloads only.", color = acc, modifier = Modifier.padding(horizontal = 16.dp)) }
@@ -911,7 +911,7 @@ fun HomeScreen(vm: MainVM) {
 fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
     val scope = rememberCoroutineScope()
     var shuffling by remember { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1077,7 +1077,7 @@ fun SearchScreen(vm: MainVM) {
         )
         if (busy) Text("Searching...", modifier = Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         val r = res
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
             if (r != null && r.isEmpty() && !busy) {
                 item {
                     Text(
@@ -1146,7 +1146,7 @@ fun SearchScreen(vm: MainVM) {
 fun LibraryScreen(vm: MainVM) {
     LaunchedEffect(vm.offline) { if (!vm.offline && vm.library.isEmpty()) vm.loadLibrary() }
     val list = if (vm.offline) vm.dl.albums.map { it.info } else vm.library
-    LazyColumn(Modifier.fillMaxSize()) {
+    ScrollbarLazyColumn(Modifier.fillMaxSize()) {
         item { Text("Library", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
         item {
             Row(
@@ -1227,7 +1227,7 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
         else -> ""
     }
     val covers = if (p.info.id.startsWith("mix:")) tracks.map { it.cover }.distinct().take(4) else listOf(p.info.cover)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1292,7 +1292,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
     val shown = a.tracks.withIndex().filter {
         applied.isEmpty() || it.value.title.contains(applied, ignoreCase = true) || it.value.artist.contains(applied, ignoreCase = true)
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
