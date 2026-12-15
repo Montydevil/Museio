@@ -3,11 +3,15 @@ package app.aiomusic
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.cast.CastPlayer
 import androidx.media3.cast.SessionAvailabilityListener
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -22,6 +26,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -31,9 +37,42 @@ class PlaybackService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastArt = "\u0000"
 
+    private val main = Handler(Looper.getMainLooper())
+    private var savedItems: List<MediaItem> = emptyList()
+    private var savedIndex = 0
+    private var savedPos = 0L
+    private var savedPlay = false
+    private var savedRepeat = Player.REPEAT_MODE_OFF
+    private var savedShuffle = false
+    private var swapping = false
+    private var ticks = 0
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            capture(false)
+            ticks++
+            if (ticks % 5 == 0) persist()
+            main.postDelayed(this, 1000L)
+        }
+    }
+
     private val listener = object : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) {
             pushWidget(p)
+            if (p === session?.player && !swapping) {
+                if (p === exo && p.mediaItemCount == 0 && events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+                    savedItems = emptyList()
+                    savedIndex = 0
+                    savedPos = 0L
+                    persist()
+                } else if (p.mediaItemCount > 0) {
+                    capture(false)
+                    if (events.contains(Player.EVENT_TIMELINE_CHANGED) ||
+                        events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+                        events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)
+                    ) persist()
+                }
+            }
         }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -68,10 +107,103 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
         exo = player
+        restore(player)
         Output.attach(player)
         player.addListener(listener)
         session = MediaSession.Builder(this, player).build()
         initCast()
+        main.postDelayed(ticker, 1000L)
+    }
+
+    private fun prefs() = applicationContext.getSharedPreferences("museio_queue", Context.MODE_PRIVATE)
+
+    private fun capture(full: Boolean) {
+        if (swapping) return
+        val p = session?.player ?: return
+        if (p.mediaItemCount == 0) return
+        if (full || p.mediaItemCount != savedItems.size) {
+            if (p === exo) {
+                savedItems = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
+            } else {
+                val byId = savedItems.associateBy { it.mediaId }
+                savedItems = (0 until p.mediaItemCount).map { i ->
+                    val m = p.getMediaItemAt(i)
+                    byId[m.mediaId] ?: m
+                }
+            }
+        }
+        savedIndex = p.currentMediaItemIndex.coerceAtLeast(0)
+        savedPos = p.currentPosition.coerceAtLeast(0L)
+        savedPlay = p.playWhenReady
+        savedRepeat = p.repeatMode
+        savedShuffle = p.shuffleModeEnabled
+    }
+
+    private fun persist() {
+        val e = prefs().edit()
+        if (savedItems.isEmpty()) {
+            e.clear().apply()
+            return
+        }
+        val arr = JSONArray()
+        for (m in savedItems) {
+            val uri = m.localConfiguration?.uri?.toString() ?: continue
+            val md = m.mediaMetadata
+            arr.put(
+                JSONObject()
+                    .put("id", m.mediaId)
+                    .put("uri", uri)
+                    .put("mime", m.localConfiguration?.mimeType ?: "")
+                    .put("title", md.title?.toString() ?: "")
+                    .put("artist", md.artist?.toString() ?: "")
+                    .put("album", md.albumTitle?.toString() ?: "")
+                    .put("art", md.artworkUri?.toString() ?: ""),
+            )
+        }
+        e.putString("items", arr.toString())
+            .putInt("index", savedIndex)
+            .putLong("pos", savedPos)
+            .putInt("repeat", savedRepeat)
+            .putBoolean("shuffle", savedShuffle)
+            .apply()
+    }
+
+    private fun restore(player: ExoPlayer) {
+        try {
+            val sp = prefs()
+            val raw = sp.getString("items", null) ?: return
+            val arr = JSONArray(raw)
+            val items = (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val md = MediaMetadata.Builder()
+                    .setTitle(o.optString("title"))
+                    .setArtist(o.optString("artist"))
+                    .setAlbumTitle(o.optString("album"))
+                val art = o.optString("art")
+                if (art.isNotEmpty()) md.setArtworkUri(Uri.parse(art))
+                val b = MediaItem.Builder()
+                    .setMediaId(o.optString("id"))
+                    .setUri(o.getString("uri"))
+                    .setMediaMetadata(md.build())
+                val mime = o.optString("mime")
+                if (mime.isNotEmpty()) b.setMimeType(mime)
+                b.build()
+            }
+            if (items.isEmpty()) return
+            val index = sp.getInt("index", 0).coerceIn(0, items.size - 1)
+            val pos = sp.getLong("pos", 0L).coerceAtLeast(0L)
+            player.setMediaItems(items, index, pos)
+            player.repeatMode = sp.getInt("repeat", Player.REPEAT_MODE_OFF)
+            player.shuffleModeEnabled = sp.getBoolean("shuffle", false)
+            player.playWhenReady = false
+            player.prepare()
+            savedItems = items
+            savedIndex = index
+            savedPos = pos
+            Logs.i("player", "Restored the last queue (${items.size} tracks)")
+        } catch (e: Exception) {
+            Logs.w("player", "Could not restore the last queue: ${e.message}")
+        }
     }
 
     private fun initCast() {
@@ -107,20 +239,29 @@ class PlaybackService : MediaSessionService() {
         val s = session ?: return
         val from = s.player
         if (from === to) return
-        val items = (0 until from.mediaItemCount).map { from.getMediaItemAt(it) }
-        val index = from.currentMediaItemIndex.coerceAtLeast(0)
-        val pos = from.currentPosition
-        val play = from.playWhenReady
-        from.pause()
-        if (items.isNotEmpty()) {
-            val list = if (to === cast) items.map { castItem(it) } else items
-            to.setMediaItems(list, index, pos)
-            to.playWhenReady = play
-            to.prepare()
+        capture(true)
+        swapping = true
+        try {
+            val items = savedItems
+            val index = savedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+            val pos = savedPos
+            val play = if (from.mediaItemCount > 0) from.playWhenReady else savedPlay
+            from.pause()
+            if (items.isNotEmpty()) {
+                val list = if (to === cast) items.map { castItem(it) } else items
+                to.setMediaItems(list, index, pos)
+                to.repeatMode = savedRepeat
+                to.shuffleModeEnabled = savedShuffle
+                to.playWhenReady = play
+                to.prepare()
+            }
+            from.stop()
+            from.clearMediaItems()
+            s.player = to
+        } finally {
+            swapping = false
         }
-        from.stop()
-        from.clearMediaItems()
-        s.player = to
+        persist()
         Logs.i("cast", if (to === cast) "Playing on a Cast device" else "Playing on this phone")
     }
 
@@ -183,11 +324,16 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        capture(true)
+        persist()
         val p = session?.player
         if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(ticker)
+        capture(true)
+        persist()
         val ctx = applicationContext
         setQueued(ctx, false)
         WidgetData.saveNow(ctx, WidgetData.title(ctx), WidgetData.artist(ctx), false, WidgetData.color(ctx))
