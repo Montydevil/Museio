@@ -96,6 +96,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     var showQueue by mutableStateOf(false)
     var queue by mutableStateOf<List<QueueRow>>(emptyList())
     var queueIndex by mutableStateOf(0)
+    var nowQuality by mutableStateOf("")
     val hasNow: Boolean get() = nowTitle.isNotEmpty()
 
     var lyrics by mutableStateOf<List<LyricLine>>(emptyList())
@@ -120,6 +121,10 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             Logs.v("player", "Track changed (reason $reason): $nowTitle")
         }
 
+        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+            nowQuality = qualityOf(tracks)
+        }
+
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
             shuffleOn = shuffleModeEnabled
         }
@@ -138,6 +143,32 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun qualityOf(tracks: androidx.media3.common.Tracks): String {
+    val g = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected } ?: return ""
+    if (g.length == 0) return ""
+    val f = g.getTrackFormat(0)
+    val mime = f.sampleMimeType.orEmpty().lowercase()
+    val codec = when {
+        mime.contains("flac") -> "FLAC"
+        mime.contains("opus") -> "Opus"
+        mime.contains("mpeg") || mime.contains("mp3") -> "MP3"
+        mime.contains("mp4a") || mime.contains("aac") -> "AAC"
+        mime.contains("vorbis") -> "Vorbis"
+        mime.contains("raw") -> "WAV"
+        else -> mime.substringAfter('/').uppercase()
+    }
+    val parts = mutableListOf(codec)
+    if (codec == "FLAC") parts.add("Lossless")
+    var kb = if (f.bitrate > 0) f.bitrate / 1000 else 0
+    if (kb == 0 && codec == "Opus" && opus) kb = kbps
+    if (kb > 0) parts.add("$kb kbps")
+    if (f.sampleRate > 0) {
+        val khz = String.format(java.util.Locale.US, "%.1f", f.sampleRate / 1000.0).removeSuffix(".0")
+        parts.add("$khz kHz")
+    }
+    return parts.joinToString(" - ")
+}
+
     fun initPlayer() {
         if (controller != null) return
         val ctx = getApplication<Application>()
@@ -148,6 +179,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             controller?.addListener(listener)
             Logs.i("player", "Player connected")
             sync()
+            controller?.let { nowQuality = qualityOf(it.currentTracks) }
             tryPending()
         }, ContextCompat.getMainExecutor(ctx))
     }

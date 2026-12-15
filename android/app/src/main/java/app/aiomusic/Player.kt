@@ -265,7 +265,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         Box(Modifier.width(44.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.55f)))
                     }
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-                        val side = minOf(maxWidth, maxHeight)
+                        val side = minOf(maxWidth, (maxHeight - 28.dp).coerceAtLeast(0.dp))
                         Box(
                             Modifier.size(side).graphicsLayer {
                                 val t = lyricsT
@@ -281,6 +281,12 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                                 modifier = Modifier.fillMaxSize().clip(artShape).background(PH).carved(artShape),
                             )
                         }
+                        if (vm.nowQuality.isNotEmpty()) {
+                    Text(
+                        vm.nowQuality, fontSize = 11.sp, color = White70, textAlign = TextAlign.Center, maxLines = 1,
+                        modifier = Modifier.align(Alignment.Center).offset(y = side / 2 + 12.dp).graphicsLayer { alpha = 1f - lyricsT },
+                    )
+                }
                         if (lyricsT > 0.001f) {
                             LyricsPane(
                                 vm, glow,
