@@ -884,7 +884,7 @@ fun HomeScreen(vm: MainVM) {
     }
     val homeState = androidx.compose.foundation.lazy.rememberLazyListState()
     Column(Modifier.fillMaxSize()) {
-    HomeHeader(homeState, vm.store.server)
+    HomeHeader(homeState, vm.store.server, vm = vm)
     ScrollbarLazyColumn(Modifier.weight(1f).fillMaxWidth(), state = homeState, contentPadding = PaddingValues(bottom = 16.dp)) {
         if (vm.offline) {
             item { Text("Offline mode. Showing downloads only.", color = acc, modifier = Modifier.padding(horizontal = 16.dp)) }
