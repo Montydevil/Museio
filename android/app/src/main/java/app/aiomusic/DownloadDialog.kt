@@ -82,7 +82,7 @@ private fun FormatRow(label: String, size: String, selected: Boolean, enabled: B
 }
 
 @Composable
-private fun DownloadDialog(vm: MainVM, title: String, load: suspend () -> DownloadPlan, onClose: () -> Unit) {
+fun DownloadDialog(vm: MainVM, title: String, load: suspend () -> DownloadPlan, onClose: () -> Unit) {
     val jelly = rememberJelly(vm)
     val dl = vm.dl
     val running = dl.busy

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
@@ -187,6 +188,7 @@ private fun TrackMenuSheet(vm: MainVM, track: MenuTrack?, onClose: () -> Unit) {
     var info by remember { mutableStateOf<NowDetails?>(null) }
     var naming by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
+    var downloading by remember { mutableStateOf(false) }
 
     fun toast(t: String) = Toast.makeText(app, t, Toast.LENGTH_SHORT).show()
 
@@ -277,7 +279,10 @@ private fun TrackMenuSheet(vm: MainVM, track: MenuTrack?, onClose: () -> Unit) {
                     val artists = info?.artists.orEmpty()
                     MenuRow(Icons.Filled.Person, "Go to artists", artists.isNotEmpty()) {
                         if (artists.size == 1) goArtist(artists[0]) else page = MenuPage.ARTISTS
-                    }
+                        }
+                        if (!vm.offline && !vm.dl.isDownloaded(trackId)) {
+                            MenuRow(Icons.Filled.Download, "Download Track") { downloading = true }
+                        }
                 }
                 MenuPage.PLAYLISTS -> {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -306,6 +311,16 @@ private fun TrackMenuSheet(vm: MainVM, track: MenuTrack?, onClose: () -> Unit) {
         }
     }
 
+    if (downloading) {
+        DownloadDialog(
+            vm,
+            mt.title.ifBlank { "track" },
+            { planForTracks(vm, listOf(TrackLite(mt.id, mt.title, mt.artist, mt.album, info?.album?.id ?: mt.id, mt.cover, null, emptyList(), emptyList()))) },
+        ) {
+            downloading = false
+            onClose()
+        }
+    }
     if (naming) {
         AlertDialog(
             onDismissRequest = { naming = false },
