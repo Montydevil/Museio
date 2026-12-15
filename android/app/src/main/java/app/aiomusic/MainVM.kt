@@ -1,7 +1,12 @@
 package app.aiomusic
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ComponentName
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import android.content.Intent
 import android.media.MediaRouter2
 import android.net.Uri
@@ -62,6 +67,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     var recent by mutableStateOf<List<AlbumLite>>(emptyList())
     var discover by mutableStateOf<List<AlbumLite>>(emptyList())
     var loadingHome by mutableStateOf(false)
+    private var retryJob: Job? = null
     var results by mutableStateOf<List<AlbumLite>>(emptyList())
     var searching by mutableStateOf(false)
     var library by mutableStateOf<List<AlbumLite>>(emptyList())
@@ -737,6 +743,55 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             error = "Session expired. Sign in again."
         } else {
             error = e.message ?: e.toString()
+            startReconnectRetry()
+        }
+    }
+
+    private fun notifyConnectionLost() {
+        val ctx = getApplication<Application>()
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        val channelId = "server_connection"
+        if (Build.VERSION.SDK_INT >= 26) {
+            val ch = NotificationChannel(channelId, "Server Connection", NotificationManager.IMPORTANCE_HIGH)
+            nm.createNotificationChannel(ch)
+        }
+        val n = NotificationCompat.Builder(ctx, channelId)
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle("Cannot connect to server")
+            .setContentText("Please retry again once the server is back online.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("Could not reach the server after retrying for 5 minutes. Please retry again once the server is back online."))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(1001, n)
+    }
+
+    fun startReconnectRetry() {
+        if (retryJob?.isActive == true || offline) return
+        retryJob = viewModelScope.launch {
+            val totalDuration = 300_000L // 5 minutes
+            val interval = 30_000L      // 30 seconds
+            val attempts = (totalDuration / interval).toInt()
+            var succeeded = false
+            for (i in 1..attempts) {
+                delay(interval)
+                if (offline) break
+                Logs.i("connect", "Auto-reconnect attempt $i of $attempts...")
+                try {
+                    Connect.verify(store.server)
+                    loadHome()
+                    succeeded = true
+                    Logs.i("connect", "Auto-reconnect succeeded on attempt $i")
+                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logs.w("connect", "Auto-reconnect attempt $i failed: ${e.message}")
+                }
+            }
+            if (!succeeded && !offline) {
+                notifyConnectionLost()
+            }
         }
     }
 
@@ -750,6 +805,8 @@ class MainVM(app: Application) : AndroidViewModel(app) {
                 recent = j.recent()
                 discover = j.random()
                 Logs.i("browse", "Home loaded: ${recent.size} recent, ${discover.size} discover")
+                error = ""
+                retryJob?.cancel()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
