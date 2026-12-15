@@ -7,12 +7,18 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+
+private const val ARTIST_PAGE = 100
+private const val ARTIST_PARALLEL = 4
 
 data class ArtistPage(
     val info: ArtistLite,
@@ -53,7 +59,36 @@ object ArtistApi {
         }
     }
 
-    private suspend fun <T> safe(tag: String, block: suspend () -> List<T>): List<T> =
+    private suspend fun pagedItems(vm: MainVM, path: String): List<JSONObject> {
+    suspend fun page(start: Int): JSONObject = withContext(Dispatchers.IO) {
+        val s = vm.store
+        val req = Request.Builder()
+            .url(s.server + path + "&StartIndex=" + start + "&Limit=" + ARTIST_PAGE)
+            .header("Authorization", authValue(s.deviceId, s.token))
+            .build()
+        client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw HttpError(r.code, "HTTP " + r.code)
+            JSONObject(r.body?.string().orEmpty())
+        }
+    }
+    fun itemsOf(o: JSONObject): List<JSONObject> {
+        val arr = o.optJSONArray("Items") ?: return emptyList()
+        return (0 until arr.length()).map { arr.getJSONObject(it) }
+    }
+    val first = page(0)
+    val head = itemsOf(first)
+    val total = first.optInt("TotalRecordCount", head.size)
+    if (head.size >= total || head.isEmpty()) return head
+    val gate = Semaphore(ARTIST_PARALLEL)
+    val rest = coroutineScope {
+        (head.size until total step ARTIST_PAGE).map { start ->
+            async { gate.withPermit { itemsOf(page(start)) } }
+        }.awaitAll()
+    }
+    return head + rest.flatten()
+}
+
+private suspend fun <T> safe(tag: String, block: suspend () -> List<T>): List<T> =
         try {
             block()
         } catch (e: CancellationException) {
@@ -64,7 +99,7 @@ object ArtistApi {
         }
 
     private suspend fun albums(vm: MainVM, artistId: String): List<AlbumLite> =
-        getItems(
+        pagedItems(
             vm,
             "/Items?userId=${vm.store.userId}&IncludeItemTypes=MusicAlbum&Recursive=true&ArtistIds=${enc(artistId)}" +
                 "&SortBy=ProductionYear,SortName&SortOrder=Descending,Ascending&ImageTypeLimit=1&EnableImageTypes=Primary",
@@ -135,6 +170,6 @@ object ArtistApi {
 
     suspend fun allTracks(vm: MainVM, j: Jelly?, a: ArtistLite): List<TrackLite> {
         if (vm.offline || a.id.isEmpty()) return SearchEngine.localTracks(vm).filter { matches(it, a.name) }
-        return j?.tracksQuery("ArtistIds=${enc(a.id)}&Limit=1500").orEmpty()
+        return j?.tracksPaged("ArtistIds=${enc(a.id)}&SortBy=SortName&SortOrder=Ascending").orEmpty()
     }
 }

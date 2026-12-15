@@ -1007,12 +1007,18 @@ fun HomeScreen(vm: MainVM) {
 fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
     val scope = rememberCoroutineScope()
     var shuffling by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var q by remember { mutableStateOf("") }
+    val applied = rememberApplied(q)
+    val topShown = p.top.withIndex().filter { matchesQuery(applied, it.value.title, it.value.album) }
+    val albumsShown = p.albums.filter { matchesQuery(applied, it.title, it.year) }
     ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { ArtistNav.page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
                     Spacer(Modifier.weight(1f))
+                    SearchToggle(searching) { searching = !searching; if (!searching) q = "" }
                     DownloadAction(vm, p.info.name) { planForTracks(vm, ArtistApi.allTracks(vm, jelly, p.info)) }
                 }
                 ArtistAvatar(p.info, 140.dp)
@@ -1042,13 +1048,16 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
                 }
             }
         }
-        item { SectionHeader("Top songs") }
+        if (searching) item { DetailSearchField(q, { q = it }, "Search songs and albums") }
+    item { SectionHeader("Top songs") }
         if (p.loading) {
             item { Text("Loading...", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
         } else if (p.top.isEmpty()) {
             item { Text("No songs found", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
         }
-        itemsIndexed(p.top) { i, t ->
+        items(topShown) { iv ->
+    val i = iv.index
+    val t = iv.value
             val on = vm.nowId == t.id
             Row(Modifier.fillMaxWidth().clickable { vm.playList(p.top, i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 AsyncImage(
@@ -1064,11 +1073,11 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
             }
             HorizontalDivider(Modifier.padding(start = 16.dp))
         }
-        if (p.albums.isNotEmpty()) {
+        if (albumsShown.isNotEmpty()) {
             item { SectionHeader("Albums") }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(p.albums) { a -> AlbumCard(a) { vm.openAlbum(a) } }
+                    items(albumsShown) { a -> AlbumCard(a) { vm.openAlbum(a) } }
                 }
             }
         }
@@ -1322,6 +1331,10 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
         "mix:local" -> if (vm.trendLoading && vm.trendLocalMsg.isEmpty()) "Loading..." else vm.trendLocalMsg
         else -> ""
     }
+    var searching by remember { mutableStateOf(false) }
+    var q by remember { mutableStateOf("") }
+    val applied = rememberApplied(q)
+    val shownTracks = tracks.withIndex().filter { matchesQuery(applied, it.value.title, it.value.artist) }
     val covers = if (p.info.id.startsWith("mix:")) tracks.map { it.cover }.distinct().take(4) else listOf(p.info.cover)
     ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
@@ -1329,6 +1342,7 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { vm.playlist = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
                     Spacer(Modifier.weight(1f))
+                    SearchToggle(searching) { searching = !searching; if (!searching) q = "" }
                     DownloadAction(vm, p.info.name) { planForTracks(vm, p.tracks) }
                 }
                 MixCover(covers, 220.dp, 10.dp)
@@ -1364,7 +1378,10 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
                 )
             }
         }
-        itemsIndexed(tracks) { i, t ->
+        if (searching) item { DetailSearchField(q, { q = it }, "Search in playlist") }
+    items(shownTracks) { iv ->
+    val i = iv.index
+    val t = iv.value
             val on = vm.nowId == t.id
             Row(Modifier.fillMaxWidth().clickable { vm.playList(tracks, i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -1386,6 +1403,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
     val all = a.tracks.isNotEmpty() && have == a.tracks.size
     var q by remember { mutableStateOf("") }
     var applied by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
     LaunchedEffect(q) {
         delay(300)
         applied = q.trim()
@@ -1399,6 +1417,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { vm.album = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
                     Spacer(Modifier.weight(1f))
+                    SearchToggle(searching) { searching = !searching; if (!searching) q = "" }
                     DownloadAction(vm, info.title) { planForAlbum(vm, a) }
                 }
                 AsyncImage(
@@ -1426,7 +1445,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                 }
             }
         }
-        if (a.tracks.size > 1) {
+        if (searching) {
             item {
                 OutlinedTextField(
                     value = q, onValueChange = { q = it },
