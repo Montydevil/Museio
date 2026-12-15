@@ -30,9 +30,14 @@ android {
         targetSdk = 34
         versionCode = (project.findProperty("vcode") as String?)?.toInt() ?: 6
         versionName = (project.findProperty("vname") as String?) ?: "0.5.0"
+        manifestPlaceholders["appLabel"] = "Museio"
     }
     buildTypes {
-        getByName("debug") { signingConfigs.findByName("museio")?.let { signingConfig = it } }
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Museio Debug"
+            signingConfigs.findByName("museio")?.let { signingConfig = it }
+        }
         getByName("release") {
             isMinifyEnabled = false
             signingConfigs.findByName("museio")?.let { signingConfig = it }
