@@ -34,6 +34,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
+          build-scan-publish: true
+          build-scan-terms-of-use-url: 'https://gradle.com/help/legal-terms-of-use'
+          build-scan-terms-of-use-agree: 'yes'
       - name: Restore signing key
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
@@ -46,7 +49,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleRelease -Pvname=${{ steps.ver.outputs.version }} -Pvcode=$((100 + ${{ github.run_number }})) --stacktrace
+        run: gradle assembleRelease -Pvname=${{ steps.ver.outputs.version }} -Pvcode=$((100 + ${{ github.run_number }})) --stacktrace --scan
       - name: Verify APK
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
