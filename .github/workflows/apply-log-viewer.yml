@@ -1,0 +1,25 @@
+name: Apply log viewer
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/java/app/aiomusic/Ui.kt')
+          s = p.read_text()
+          old = '            vm.showLogs -> LogsScreen(vm)\n'
+          assert s.count(old) == 1, s.count(old)
+          s = s.replace(old, '            vm.showLogs -> LogViewer(vm)\n')
+          p.write_text(s)
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A
+          git commit -m 'Apply: use the new log viewer'
+          git pull --rebase
+          git push

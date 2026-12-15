@@ -11,7 +11,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class LogLine(val time: String, val level: String, val tag: String, val msg: String)
+data class LogLine(val time: String, val level: String, val tag: String, val msg: String, val ts: Long = 0L)
 
 object Logs {
     val lines = mutableStateListOf<LogLine>()
@@ -19,8 +19,24 @@ object Logs {
     private var file: File? = null
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
-    private const val MAX = 600
-    private const val MAX_FILE = 512 * 1024L
+    private const val KEEP_MS = 20 * 60_000L
+    private const val MAX_LINES = 6000
+    private const val MAX_FILE = 256 * 1024L
+
+    private fun encode(l: LogLine): String {
+        val m = l.msg.replace("\r", "").replace("\n", " | ").replace('\t', ' ')
+        return "${l.ts}\t${l.time}\t${l.level}\t${l.tag}\t$m"
+    }
+
+    private fun decode(s: String): LogLine? {
+        val p = s.split("\t", limit = 5)
+        if (p.size < 5) return null
+        val ts = p[0].toLongOrNull() ?: return null
+        return LogLine(p[1], p[2], p[3], p[4], ts)
+    }
+
+    private fun keptFromFile(f: File, now: Long): List<LogLine> =
+        f.readLines().mapNotNull { decode(it) }.filter { it.ts >= now - KEEP_MS }
 
     fun init(dir: File, verboseOn: Boolean) {
         verbose = verboseOn
@@ -28,23 +44,35 @@ object Logs {
         val f = File(dir, "museio.log")
         file = f
         try {
-            if (f.exists() && f.length() > MAX_FILE) f.writeText("")
+            val kept = if (f.exists()) keptFromFile(f, System.currentTimeMillis()) else emptyList()
+            f.writeText(kept.joinToString("") { encode(it) + "\n" })
+            lines.clear()
+            lines.addAll(kept)
         } catch (_: Exception) {
         }
         i("app", "Museio started (alpha)")
     }
 
     private fun add(level: String, tag: String, msg: String) {
-        val line = LogLine(SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date()), level, tag, msg)
+        val now = System.currentTimeMillis()
+        val line = LogLine(SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date(now)), level, tag, msg, now)
         synchronized(lock) {
             try {
-                file?.appendText("${line.time} ${line.level} ${line.tag}: ${line.msg}" + System.lineSeparator())
+                val f = file
+                if (f != null) {
+                    f.appendText(encode(line) + "\n")
+                    if (f.length() > MAX_FILE) {
+                        val kept = keptFromFile(f, now)
+                        f.writeText(kept.joinToString("") { encode(it) + "\n" })
+                    }
+                }
             } catch (_: Exception) {
             }
         }
         main.post {
             lines.add(line)
-            while (lines.size > MAX) lines.removeAt(0)
+            val cutoff = now - KEEP_MS
+            while (lines.isNotEmpty() && (lines.size > MAX_LINES || lines[0].ts < cutoff)) lines.removeAt(0)
         }
     }
 
@@ -65,5 +93,8 @@ object Logs {
         main.post { lines.clear() }
     }
 
-    fun text(): String = lines.joinToString(System.lineSeparator()) { "${it.time} ${it.level} ${it.tag}: ${it.msg}" }
+    fun text(minutes: Int = 20): String {
+        val cutoff = System.currentTimeMillis() - minutes * 60_000L
+        return lines.filter { it.ts >= cutoff }.joinToString(System.lineSeparator()) { "${it.time} ${it.level} ${it.tag}: ${it.msg}" }
+    }
 }
