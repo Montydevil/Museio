@@ -19,6 +19,13 @@ object LocalPrefs {
 
     fun country(ctx: Context): String = p(ctx).getString("country", "") ?: ""
 
+    fun countries(ctx: Context): List<String> =
+        country(ctx).split(',').map { it.trim().uppercase() }.filter { it.length == 2 }.distinct()
+
+    fun setCountries(ctx: Context, codes: List<String>) {
+        p(ctx).edit().putString("country", codes.joinToString(",")).apply()
+    }
+
     fun setCountry(ctx: Context, code: String) {
         p(ctx).edit().putString("country", code).apply()
     }

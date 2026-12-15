@@ -77,7 +77,9 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     var trendLocal by mutableStateOf<List<TrackLite>>(emptyList())
     var trendLocalMsg by mutableStateOf("")
     var trendLoading by mutableStateOf(false)
-    var country by mutableStateOf(LocalPrefs.country(app))
+    var countries by mutableStateOf(LocalPrefs.countries(app))
+    val country: String get() = countries.firstOrNull().orEmpty()
+    var trendByCountry by mutableStateOf<List<CountryTrend>>(emptyList())
     var playlists by mutableStateOf<List<PlaylistLite>>(emptyList())
     var playlist by mutableStateOf<PlaylistFull?>(null)
     var playlistLoadingId by mutableStateOf<String?>(null)
@@ -501,20 +503,25 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         loadRecommended(true)
     }
 
-    @JvmName("chooseCountry")
-    fun setCountry(code: String) {
+    fun addCountry(code: String) {
+        if (code.isEmpty() || countries.contains(code)) return
         val ctx = getApplication<Application>()
-        val old = country
-        if (old.isNotEmpty() && old != code) {
-            LocalPrefs.dropChart(ctx, "c_" + old.lowercase())
-            LocalPrefs.dropChart(ctx, "m_c_" + old.lowercase())
-        }
-        LocalPrefs.setCountry(ctx, code)
-        country = code
-        trendLocal = emptyList()
-        trendLocalMsg = ""
-        Logs.i("settings", if (code.isEmpty()) "Local chart country removed" else "Local chart country set")
-        if (code.isNotEmpty()) loadTrending()
+        countries = countries + code
+        LocalPrefs.setCountries(ctx, countries)
+        Logs.i("settings", "Trending country added")
+        loadTrending()
+    }
+
+    fun removeCountry(code: String) {
+        val ctx = getApplication<Application>()
+        LocalPrefs.dropChart(ctx, "c_" + code.lowercase())
+        LocalPrefs.dropChart(ctx, "m_c_" + code.lowercase())
+        countries = countries.filter { it != code }
+        LocalPrefs.setCountries(ctx, countries)
+        trendByCountry = trendByCountry.filter { it.code != code }
+        trendLocal = trendByCountry.firstOrNull()?.tracks.orEmpty()
+        trendLocalMsg = trendByCountry.firstOrNull()?.msg.orEmpty()
+        Logs.i("settings", "Trending country removed")
     }
 
     fun loadRows(force: Boolean) {
@@ -564,14 +571,14 @@ class MainVM(app: Application) : AndroidViewModel(app) {
                 val g = trend("global")
                 trendGlobal = g.first
                 trendGlobalMsg = g.second
-                if (country.isNotEmpty()) {
-                    val c = trend("c_" + country.lowercase())
-                    trendLocal = c.first
-                    trendLocalMsg = c.second
-                } else {
-                    trendLocal = emptyList()
-                    trendLocalMsg = ""
+                val out = mutableListOf<CountryTrend>()
+                for (code in countries) {
+                    val c = trend("c_" + code.lowercase())
+                    out.add(CountryTrend(code, c.first, c.second))
                 }
+                trendByCountry = out
+                trendLocal = out.firstOrNull()?.tracks.orEmpty()
+                trendLocalMsg = out.firstOrNull()?.msg.orEmpty()
             } finally {
                 trendLoading = false
             }

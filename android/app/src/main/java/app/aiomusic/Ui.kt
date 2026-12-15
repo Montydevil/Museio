@@ -490,80 +490,6 @@ fun AppearanceSection() {
 }
 
 @Composable
-fun CountryDropdown(vm: MainVM) {
-    val all = remember { Charts.countries() }
-    val current = if (vm.country.isEmpty()) "" else Charts.countryName(vm.country)
-    val focus = LocalFocusManager.current
-    var open by remember { mutableStateOf(false) }
-    var query by remember(vm.country) { mutableStateOf(current) }
-    val shown = if (!open || query == current) all else all.filter { it.second.contains(query.trim(), ignoreCase = true) }
-    val shape = RoundedCornerShape(20.dp)
-    val rowShape = RoundedCornerShape(14.dp)
-    Column {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it; open = true },
-            label = { Text("Country") },
-            placeholder = { Text("Type or pick a country") },
-            singleLine = true,
-            trailingIcon = {
-                IconButton(onClick = { open = !open }) {
-                    Icon(if (open) Icons.Filled.Close else Icons.Filled.Search, if (open) "Close list" else "Show countries")
-                }
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-            modifier = Modifier.fillMaxWidth().onFocusChanged {
-                if (it.isFocused) {
-                    open = true
-                } else {
-                    open = false
-                    query = current
-                }
-            },
-        )
-        if (open) {
-            Spacer(Modifier.height(8.dp))
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 280.dp)
-                    .clip(shape)
-                    .background(Color(0xFF1B1B20).copy(alpha = 0.86f))
-                    .glass(shape)
-                    .verticalScroll(rememberScrollState())
-                    .padding(8.dp),
-            ) {
-                if (shown.isEmpty()) {
-                    Text("No matching country", color = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(12.dp))
-                }
-                shown.forEach { (code, name) ->
-                    val on = code == vm.country
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 2.dp)
-                            .clip(rowShape)
-                            .background(if (on) acc.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.07f))
-                            .then(if (on) Modifier.border(1.5.dp, acc, rowShape) else Modifier)
-                            .clickable {
-                                query = name
-                                open = false
-                                focus.clearFocus()
-                                vm.setCountry(code)
-                            }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            name, color = Color.White, fontSize = 16.sp,
-                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun SettingsScreen(vm: MainVM) {
     BackHandler { vm.showSettings = false }
     var hist by remember { mutableStateOf(vm.historyCount()) }
@@ -602,10 +528,7 @@ fun SettingsScreen(vm: MainVM) {
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
-        CountryDropdown(vm)
-        if (vm.country.isNotEmpty()) {
-            TextButton(onClick = { vm.setCountry("") }) { Text("Remove country", color = MaterialTheme.colorScheme.error) }
-        }
+        TrendingCountries(vm)
         NavRow("Clear listening history", "$hist track(s) remembered on this device") {
             vm.clearHistory()
             hist = 0
@@ -937,7 +860,7 @@ fun HomeScreen(vm: MainVM) {
     val mixes = buildList {
         add(mix("mix:reco", "Recommended for You", vm.recommended))
         add(mix("mix:global", "Trending - Global", vm.trendGlobal))
-        if (vm.country.isNotEmpty()) add(mix("mix:local", "Trending - ${Charts.countryName(vm.country)}", vm.trendLocal))
+        for (t in vm.trendByCountry) add(mix("mix:local:" + t.code, "Trending - ${Charts.countryName(t.code)}", t.tracks))
     }
     var top by remember { mutableStateOf(if (TopCache.offline == vm.offline) TopCache.list else emptyList()) }
     LaunchedEffect(vm.offline, vm.nowId) {
