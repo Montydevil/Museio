@@ -914,8 +914,10 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { ArtistNav.page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
+                    Spacer(Modifier.weight(1f))
+                    DownloadAction(vm, p.info.name) { planForTracks(vm, ArtistApi.allTracks(vm, jelly, p.info)) }
                 }
                 ArtistAvatar(p.info, 140.dp)
                 Spacer(Modifier.height(12.dp))
@@ -953,7 +955,6 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
         itemsIndexed(p.top) { i, t ->
             val on = vm.nowId == t.id
             Row(Modifier.fillMaxWidth().clickable { vm.playList(p.top, i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${i + 1}", modifier = Modifier.width(32.dp), color = if (on) acc else MaterialTheme.colorScheme.onSurfaceVariant)
                 AsyncImage(
                     model = t.cover, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
@@ -965,7 +966,7 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
                 }
                 Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            HorizontalDivider(Modifier.padding(start = 48.dp))
+            HorizontalDivider(Modifier.padding(start = 16.dp))
         }
         if (p.albums.isNotEmpty()) {
             item { SectionHeader("Albums") }
@@ -1228,8 +1229,10 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { vm.playlist = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
+                    Spacer(Modifier.weight(1f))
+                    DownloadAction(vm, p.info.name) { planForTracks(vm, p.tracks) }
                 }
                 MixCover(covers, 220.dp, 10.dp)
                 Spacer(Modifier.height(16.dp))
@@ -1262,14 +1265,13 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
         itemsIndexed(tracks) { i, t ->
             val on = vm.nowId == t.id
             Row(Modifier.fillMaxWidth().clickable { vm.playList(tracks, i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${i + 1}", modifier = Modifier.width(32.dp), color = if (on) acc else MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(Modifier.weight(1f)) {
                     Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                     Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             }
-            HorizontalDivider(Modifier.padding(start = 48.dp))
+            HorizontalDivider(Modifier.padding(start = 16.dp))
         }
     }
 }
@@ -1292,8 +1294,10 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { vm.album = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
+                    Spacer(Modifier.weight(1f))
+                    DownloadAction(vm, info.title) { planForAlbum(vm, a) }
                 }
                 AsyncImage(
                     model = info.cover, contentDescription = null, contentScale = ContentScale.Crop,
@@ -1313,8 +1317,6 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                     WideButton("Downloading...", Icons.Filled.Download, false) { }
                 } else if (all || (vm.offline && have > 0)) {
                     WideButton("Remove download", Icons.Filled.Delete, true) { vm.removeAlbumDownload(info.id) }
-                } else if (!vm.offline) {
-                    WideButton(if (have > 0) "Download remaining" else "Download", Icons.Filled.Download, true) { vm.downloadAlbum() }
                 }
                 if (vm.status.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
@@ -1344,7 +1346,6 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
             val prog = vm.dl.progress[t.id]
             val has = vm.dl.files.containsKey(t.id)
             Row(Modifier.fillMaxWidth().clickable { vm.play(i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${t.number}", modifier = Modifier.width(32.dp), color = if (on) acc else MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(t.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                 Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
@@ -1359,7 +1360,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                     }
                 }
             }
-            HorizontalDivider(Modifier.padding(start = 48.dp))
+            HorizontalDivider(Modifier.padding(start = 16.dp))
         }
     }
 }
