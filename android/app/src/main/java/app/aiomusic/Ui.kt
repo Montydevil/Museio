@@ -689,6 +689,7 @@ fun MainScaffold(vm: MainVM) {
     BackHandler(enabled = !vm.showNow && vm.album != null) { vm.album = null }
     BackHandler(enabled = !vm.showNow && vm.album == null && vm.playlist != null) { vm.playlist = null }
     BackHandler(enabled = !vm.showNow && vm.album == null && vm.playlist == null && ArtistNav.page != null) { ArtistNav.page = null }
+    BackHandler(enabled = !vm.showNow && vm.album == null && vm.playlist == null && ArtistNav.page == null && SeeAllNav.kind != null) { SeeAllNav.kind = null }
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
@@ -699,10 +700,9 @@ fun MainScaffold(vm: MainVM) {
                         val colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = acc, selectedTextColor = acc, indicatorColor = Color.Transparent,
                         )
-                        NavigationBarItem(tab == 0, { tab = 0; vm.album = null; vm.playlist = null; ArtistNav.page = null }, { Icon(Icons.Filled.Home, null) }, label = { Text("Listen Now") }, colors = colors)
-                        NavigationBarItem(tab == 1, { tab = 1; vm.album = null; vm.playlist = null; ArtistNav.page = null }, { Icon(Icons.Filled.Search, null) }, label = { Text("Search") }, colors = colors)
-                    NavigationBarItem(tab == 3, { tab = 3; vm.album = null; vm.playlist = null; ArtistNav.page = null }, { PlaylistsTabIcon() }, label = { Text("Playlists") }, colors = colors)
-                        NavigationBarItem(tab == 2, { tab = 2; vm.album = null; vm.playlist = null; ArtistNav.page = null }, { Icon(Icons.Filled.LibraryMusic, null) }, label = { Text("Library") }, colors = colors)
+                        NavigationBarItem(tab == 0, { tab = 0; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null }, { Icon(Icons.Filled.Home, null) }, label = { Text("Listen Now") }, colors = colors)
+                        NavigationBarItem(tab == 1, { tab = 1; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null }, { Icon(Icons.Filled.Search, null) }, label = { Text("Search") }, colors = colors)
+                        NavigationBarItem(tab == 2, { tab = 2; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null }, { Icon(Icons.Filled.LibraryMusic, null) }, label = { Text("Library") }, colors = colors)
                     }
                 }
             },
@@ -717,10 +717,11 @@ fun MainScaffold(vm: MainVM) {
                     PlaylistScreen(vm, pl)
                 } else if (ap != null) {
                     ArtistScreen(vm, ap, jelly)
+                } else if (SeeAllNav.kind != null) {
+                    SeeAllScreen(vm, jelly)
                 } else when (tab) {
                     0 -> HomeScreen(vm)
                     1 -> SearchScreen(vm)
-                    3 -> PlaylistsTabScreen(vm)
                     else -> LibraryScreen(vm)
                 }
             }
@@ -904,7 +905,7 @@ fun HomeScreen(vm: MainVM) {
         if (vm.playlists.isNotEmpty()) {
             item {
                 Column(Modifier.fillMaxWidth()) {
-                    SectionHeader("Playlists")
+                    SectionHeader("Playlists", "See all") { SeeAllNav.kind = "playlists" }
                     PlaylistsRow(vm) { p -> vm.openPlaylist(p) }
                 }
             }
@@ -912,7 +913,7 @@ fun HomeScreen(vm: MainVM) {
         if (top.isNotEmpty()) {
             item {
                 Column(Modifier.fillMaxWidth()) {
-                    SectionHeader("Top Artists")
+                    SectionHeader("Top Artists", "See all") { SeeAllNav.kind = "artists" }
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         items(top) { a -> ArtistCard(a) { openArtistPage(scope, vm, jelly, a) } }
                     }
@@ -931,7 +932,11 @@ fun HomeScreen(vm: MainVM) {
             }
         }
         items(sections) { (title, list) ->
-            Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 8.dp))
+            if (title == "Favourites") {
+                SectionHeader(title, "See all") { SeeAllNav.kind = "favourites" }
+            } else {
+                Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 8.dp))
+            }
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(list) { AlbumCard(it) { vm.openAlbum(it) } }
             }

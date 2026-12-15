@@ -148,6 +148,18 @@ object ArtistApi {
             .map { ArtistLite(it.key, it.value.first, img(vm, it.key)) }
     }
 
+    suspend fun allArtists(vm: MainVM): List<ArtistLite> {
+        if (vm.offline) return localTop(vm)
+        val items = getItems(
+            vm,
+            "/Artists?userId=${vm.store.userId}&SortBy=SortName&SortOrder=Ascending&ImageTypeLimit=1&EnableImageTypes=Primary",
+        )
+        return items.mapNotNull { o ->
+            val id = o.optString("Id")
+            if (id.isBlank()) null else ArtistLite(id, o.optString("Name"), img(vm, id))
+        }
+    }
+
     private fun localTop(vm: MainVM): List<ArtistLite> {
         val heard = Taste.load(vm.getApplication<Application>()).values
         val tracks = SearchEngine.localTracks(vm)
