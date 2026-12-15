@@ -1,0 +1,28 @@
+name: Reorder bottom tabs
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/java/app/aiomusic/Ui.kt')
+          lines = p.read_text().splitlines(keepends=True)
+          def locate(label):
+              matches = [i for i, line in enumerate(lines) if 'NavigationBarItem(' in line and f'label = {{ Text("{label}") }}' in line]
+              assert len(matches) == 1, label
+              return matches[0]
+          library, playlists = locate('Library'), locate('Playlists')
+          assert playlists == library + 1, 'Expected Library immediately before Playlists'
+          lines[library], lines[playlists] = lines[playlists], lines[library]
+          p.write_text(''.join(lines))
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add android/app/src/main/java/app/aiomusic/Ui.kt
+          git commit -m 'Put Playlists before Library in the bottom bar'
+          git push origin HEAD:main
