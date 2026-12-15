@@ -1,0 +1,50 @@
+name: Apply home header
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch sources
+        run: |
+          python3 - <<'PY'
+          import pathlib
+
+          p = pathlib.Path('android/app/src/main/java/app/aiomusic/Ui.kt')
+          s = p.read_text()
+
+          pairs = [
+              (
+                  '    ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {\n'
+                  '        item { Text("Listen Now", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }\n',
+                  '    val homeState = androidx.compose.foundation.lazy.rememberLazyListState()\n'
+                  '    Box(Modifier.fillMaxSize()) {\n'
+                  '    ScrollbarLazyColumn(Modifier.fillMaxSize(), state = homeState, contentPadding = PaddingValues(bottom = 16.dp)) {\n'
+                  '        item { Spacer(Modifier.height(HomeHeaderHeight)) }\n',
+              ),
+              (
+                  '    }\n}\n\n@Composable\nfun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {\n',
+                  '    }\n'
+                  '    HomeHeader(homeState, vm.store.server, Modifier.align(Alignment.TopStart))\n'
+                  '    }\n}\n\n@Composable\nfun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {\n',
+              ),
+          ]
+
+          for old, new in pairs:
+              assert s.count(old) == 1, (old[:80], s.count(old))
+              s = s.replace(old, new)
+          p.write_text(s)
+          PY
+      - name: Commit
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A
+          git commit -m "Apply: Museio logo header on Listen Now"
+          git push
