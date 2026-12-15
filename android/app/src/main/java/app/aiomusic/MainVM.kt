@@ -620,6 +620,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             return
         }
         val j = jelly ?: return
+        if (playlists.isEmpty()) j.cachedPlaylists()?.let { playlists = it }
         viewModelScope.launch {
             try {
                 playlists = j.playlists()
@@ -635,21 +636,32 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     fun openPlaylist(p: PlaylistLite) {
         status = ""
         val j = jelly ?: return
+        val saved = j.cachedPlaylist(p.id)
+        playlist = PlaylistFull(p, saved ?: emptyList())
+        if (offline) return
         viewModelScope.launch {
             try {
-                playlist = PlaylistFull(p, j.playlistTracks(p.id))
-                Logs.v("browse", "Opened playlist ${p.name}")
+                val fresh = j.refreshPlaylist(p.id) { head ->
+                    if (saved == null && playlist?.info?.id == p.id) playlist = PlaylistFull(p, head)
+                }
+                if (playlist?.info?.id == p.id) playlist = PlaylistFull(p, fresh)
+                Logs.v("browse", "Opened playlist ${p.name}: ${fresh.size} tracks")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                fail(e)
+                if (saved == null) {
+                    if (playlist?.info?.id == p.id) playlist = null
+                    fail(e)
+                } else {
+                    Logs.w("browse", "Showing saved playlist ${p.name}: ${e.message}")
+                }
             }
         }
     }
 
     private fun start(l: Login) {
         LocalPrefs.setUser(getApplication<Application>(), l.userId)
-        jelly = Jelly(l, store.deviceId)
+        jelly = Jelly(l, store.deviceId, File(getApplication<Application>().filesDir, "cache"))
         userName = l.userName
         signedIn = true
         showSettings = false
