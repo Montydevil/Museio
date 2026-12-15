@@ -199,7 +199,7 @@ fun AppRoot(vm: MainVM) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         when {
             !vm.signedIn -> LoginScreen(vm)
-            vm.showLogs -> LogsScreen(vm)
+            vm.showLogs -> LogViewer(vm)
             vm.showDownloads -> DownloadsScreen(vm)
             vm.showSettings -> SettingsScreen(vm)
             else -> MainScaffold(vm)
