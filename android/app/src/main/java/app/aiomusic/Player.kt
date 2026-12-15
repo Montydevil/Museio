@@ -218,6 +218,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
     val artShape = remember { RoundedCornerShape(24.dp) }
     val lyricsT by animateFloatAsState(if (showLyrics) 1f else 0f, tween(560, easing = FastOutSlowInEasing), label = "lyricsT")
     BackHandler(enabled = showOutput) { showOutput = false }
+    BackHandler(enabled = showLyrics && !showOutput) { showLyrics = false }
 
     Box(Modifier.fillMaxSize().background(base)) {
         if (!blurOk) {
@@ -249,12 +250,12 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
         )
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             Box(
-                Modifier.fillMaxSize().systemBarsPadding().padding(10.dp)
+                Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = (10f * (1f - lyricsT)).dp, vertical = 10.dp)
                     .graphicsLayer { alpha = ((progress() - 0.5f) * 2f).coerceIn(0f, 1f) }
                     .glass(slabShape),
             ) {
                 Column(
-                    Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                    Modifier.fillMaxSize().padding(horizontal = (20f - 18f * lyricsT).dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
@@ -283,7 +284,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         if (lyricsT > 0.001f) {
                             LyricsPane(
                                 vm, glow,
-                                Modifier.fillMaxSize().graphicsLayer {
+                                Modifier.fillMaxSize().clickable { showLyrics = false }.graphicsLayer {
                                     val t = lyricsT
                                     alpha = t
                                     val s = 0.96f + 0.04f * t
@@ -295,7 +296,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         }
                     }
                     Column(
-                        Modifier.fillMaxWidth().shrinkLayout(0.8f) { lyricsT },
+                        Modifier.fillMaxWidth().padding(horizontal = (18f * lyricsT).dp).shrinkLayout(0.8f) { lyricsT },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -342,11 +343,15 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                             ) { vm.cycleRepeat() }
                         }
                     }
+                    if (showLyrics) {
+                        Spacer(Modifier.height(14.dp))
+                    } else {
                     CarvedLine(Modifier.padding(top = 6.dp))
                     Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                         PlayerAction(Icons.Filled.Speaker, "Output", showOutput, glow, Modifier.weight(1f)) { showOutput = true }
                         PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.weight(1f)) { vm.showQueue = true }
                         PlayerAction(Icons.Filled.MusicNote, "Lyrics", showLyrics, glow, Modifier.weight(1f)) { showLyrics = !showLyrics }
+                    }
                     }
                 }
             }

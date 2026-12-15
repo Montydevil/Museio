@@ -871,9 +871,7 @@ fun HomeScreen(vm: MainVM) {
             item {
                 Column(Modifier.fillMaxWidth()) {
                     SectionHeader("Playlists")
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(vm.playlists) { p -> MixCard(p.name, p.count, listOf(p.cover)) { vm.openPlaylist(p) } }
-                    }
+                    PlaylistsRow(vm) { p -> vm.openPlaylist(p) }
                 }
             }
         }
