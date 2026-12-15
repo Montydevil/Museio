@@ -51,6 +51,16 @@ object Logs {
         } catch (_: Exception) {
         }
         i("app", "Museio started (alpha)")
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, ex ->
+            try {
+                val frames = ex.stackTrace.take(8).joinToString(" <- ")
+                val cause = ex.cause?.let { " | caused by ${it.javaClass.name}: ${it.message}" }.orEmpty()
+                add("ERROR", "crash", "Crash on thread ${t.name}: ${ex.javaClass.name}: ${ex.message} at $frames$cause")
+            } catch (_: Throwable) {
+            }
+            prev?.uncaughtException(t, ex)
+        }
     }
 
     private fun add(level: String, tag: String, msg: String) {
