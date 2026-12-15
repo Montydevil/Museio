@@ -278,6 +278,8 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 j.setFavorite(id, want)
+                val verifyFav = runCatching { j.isFavorite(id) }.getOrNull()
+                if (verifyFav != null && favFor == id) nowFav = verifyFav
                 Logs.i("favourite", if (want) "Added to favourites" else "Removed from favourites")
             } catch (e: CancellationException) {
                 throw e
@@ -285,6 +287,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
                 if (favFor == id) nowFav = !want
                 Logs.w("favourite", "Could not change favourite: ${e.message}")
                 status = "Could not change favourite"
+                android.widget.Toast.makeText(getApplication<Application>(), "Could not change favourite: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
