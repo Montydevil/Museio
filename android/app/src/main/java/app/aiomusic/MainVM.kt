@@ -202,6 +202,8 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun livePosition(): Long = controller?.currentPosition ?: position
+
     fun tick() {
         val c = controller ?: return
         position = c.currentPosition

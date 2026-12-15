@@ -436,13 +436,13 @@ private fun LyricRow(text: String, dist: Int, live: Boolean, glow: Color) {
     val lit = !live || dist == 0
     val alpha by animateFloatAsState(
         if (lit) 1f else (0.55f - 0.09f * (dist - 1)).coerceIn(0.18f, 0.55f),
-        tween(380), label = "lyricAlpha",
+        tween(200), label = "lyricAlpha",
     )
     val blur by animateFloatAsState(
         if (lit) 0f else min(3f + 2.5f * (dist - 1), 14f),
-        tween(380), label = "lyricBlur",
+        tween(200), label = "lyricBlur",
     )
-    val scale by animateFloatAsState(if (live && lit) 1.05f else 1f, tween(380), label = "lyricScale")
+    val scale by animateFloatAsState(if (live && lit) 1.05f else 1f, tween(200), label = "lyricScale")
     Text(
         text.ifBlank { "\u266A" },
         fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start,
@@ -462,7 +462,15 @@ private fun LyricRow(text: String, dist: Int, live: Boolean, glow: Color) {
 private fun LyricsPane(vm: MainVM, glow: Color, modifier: Modifier) {
     val lines = vm.lyrics
     val synced = lines.any { it.startMs >= 0 }
-    val idx = if (synced) lines.indexOfLast { it.startMs >= 0 && it.startMs <= vm.position } else -1
+    var pos by remember { mutableLongStateOf(vm.position) }
+    LaunchedEffect(synced, vm.nowId) {
+        if (!synced) return@LaunchedEffect
+        while (true) {
+            withFrameNanos { }
+            pos = vm.livePosition()
+        }
+    }
+    val idx = if (synced) lines.indexOfLast { it.startMs >= 0 && it.startMs <= pos } else -1
     val state = rememberLazyListState()
     val shape = RoundedCornerShape(24.dp)
     BoxWithConstraints(
