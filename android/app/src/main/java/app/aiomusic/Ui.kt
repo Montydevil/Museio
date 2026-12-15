@@ -944,8 +944,10 @@ fun HomeScreen(vm: MainVM) {
             }
         }
     }
-    ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-        item { Text("Listen Now", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
+    val homeState = androidx.compose.foundation.lazy.rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
+    ScrollbarLazyColumn(Modifier.fillMaxSize(), state = homeState, contentPadding = PaddingValues(bottom = 16.dp)) {
+        item { Spacer(Modifier.height(HomeHeaderHeight)) }
         if (vm.offline) {
             item { Text("Offline mode. Showing downloads only.", color = acc, modifier = Modifier.padding(horizontal = 16.dp)) }
         }
@@ -997,6 +999,8 @@ fun HomeScreen(vm: MainVM) {
                 items(list) { AlbumCard(it) { vm.openAlbum(it) } }
             }
         }
+    }
+    HomeHeader(homeState, vm.store.server, Modifier.align(Alignment.TopStart))
     }
 }
 
