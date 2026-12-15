@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
@@ -126,27 +127,31 @@ object ArtistApi {
             return ArtistPage(a, top, albums)
         }
         Logs.v("artist", "Opening " + a.name)
-        return coroutineScope {
-            val albums = async {
-                withTimeoutOrNull(ARTIST_TIMEOUT_MS) { safe("albums") { albums(vm, a.id) } }
-                    ?: run {
-                        Logs.w("artist", "Albums for ${a.name} timed out")
-                        emptyList<AlbumLite>()
-                    }
-            }
-            val top = withTimeoutOrNull(ARTIST_TIMEOUT_MS) {
-                safe("top songs") {
-                    j?.tracksQuery("ArtistIds=${enc(a.id)}&SortBy=PlayCount,SortName&SortOrder=Descending,Ascending&Limit=10").orEmpty()
+        return withContext(NonCancellable) {
+            val page = coroutineScope {
+                val albums = async {
+                    withTimeoutOrNull(ARTIST_TIMEOUT_MS) { safe("albums") { albums(vm, a.id) } }
+                        ?: run {
+                            Logs.w("artist", "Albums for ${a.name} timed out")
+                            emptyList<AlbumLite>()
+                        }
                 }
-            } ?: run {
-                Logs.w("artist", "Top songs for ${a.name} timed out")
-                emptyList<TrackLite>()
+                val top = withTimeoutOrNull(ARTIST_TIMEOUT_MS) {
+                    safe("top songs") {
+                        j?.tracksQuery("ArtistIds=${enc(a.id)}&SortBy=PlayCount,SortName&SortOrder=Descending,Ascending&Limit=10").orEmpty()
+                    }
+                } ?: run {
+                    Logs.w("artist", "Top songs for ${a.name} timed out")
+                    emptyList<TrackLite>()
+                }
+                Logs.v("artist", "Top songs ready for " + a.name + ": " + top.size)
+                if (ArtistNav.page?.info?.name == a.name) ArtistNav.page = ArtistPage(a, top, emptyList(), true)
+                val list = albums.await()
+                Logs.v("artist", "Opened " + a.name + ": " + top.size + " songs, " + list.size + " albums")
+                ArtistPage(a, top, list)
             }
-            Logs.v("artist", "Top songs ready for " + a.name + ": " + top.size)
-            if (ArtistNav.page?.info?.name == a.name) ArtistNav.page = ArtistPage(a, top, emptyList(), true)
-            val list = albums.await()
-            Logs.v("artist", "Opened " + a.name + ": " + top.size + " songs, " + list.size + " albums")
-            ArtistPage(a, top, list)
+            if (ArtistNav.page?.info?.name == a.name) ArtistNav.page = page
+            page
         }
     }
 
