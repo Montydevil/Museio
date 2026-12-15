@@ -1,0 +1,539 @@
+        IconButton(onClick = { vm.showLogs = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
+            Text("Logs", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(
+            "Alpha build. ${list.size} entries this session.",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 12.dp),
+        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Verbose logging", fontSize = 17.sp)
+                Text(
+                    "Adds request URLs, timings and player details. Passwords and keys are never logged.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = Logs.verbose, onCheckedChange = { vm.toggleVerbose(it) },
+                colors = SwitchDefaults.colors(checkedTrackColor = acc),
+            )
+        }
+        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { clip.setText(AnnotatedString(Logs.text())) }) { Text("Copy") }
+            OutlinedButton(onClick = { Logs.clear() }) { Text("Clear") }
+        }
+        Spacer(Modifier.height(8.dp))
+        ScrollbarLazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+            items(list) { l ->
+                val c = when (l.level) {
+                    "ERROR" -> MaterialTheme.colorScheme.error
+                    "WARN" -> Color(0xFFFFB300)
+                    "DEBUG" -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+                Text(
+                    "${l.time}  ${l.tag}: ${l.msg}",
+                    fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = c,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DownloadsScreen(vm: MainVM) {
+    BackHandler { vm.showDownloads = false }
+    val size = remember(vm.dl.albums) { fmtSize(vm.dl.sizeBytes()) }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { vm.showDownloads = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
+            Text("Downloads", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(
+            "${vm.dl.albums.size} album(s), $size",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
+        )
+        if (vm.dl.albums.isEmpty()) {
+            Text(
+                "Nothing downloaded yet. Open an album and tap Download.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp),
+            )
+        }
+        ScrollbarLazyColumn(Modifier.fillMaxSize()) {
+            items(vm.dl.albums) { d ->
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        vm.showDownloads = false
+                        vm.showSettings = false
+                        vm.openAlbum(d.info)
+                    }.padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AsyncImage(
+                        model = d.info.cover, contentDescription = null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(d.info.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${d.info.artist} - ${d.tracks.size} track(s)",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { vm.removeAlbumDownload(d.info.id) }) {
+                        Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MainScaffold(vm: MainVM) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val jelly = rememberJelly(vm)
+    BackHandler(enabled = vm.showNow) { vm.showNow = false }
+    BackHandler(enabled = !vm.showNow && vm.album != null) { vm.album = null }
+    BackHandler(enabled = !vm.showNow && vm.album == null && vm.playlist != null) { vm.playlist = null }
+    BackHandler(enabled = !vm.showNow && vm.album == null && vm.playlist == null && ArtistNav.page != null) { ArtistNav.page = null }
+    BackHandler(enabled = !vm.showNow && vm.album == null && vm.playlist == null && ArtistNav.page == null && SeeAllNav.kind != null) { SeeAllNav.kind = null }
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                Column {
+                    if (vm.hasNow) MiniPlayer(vm)
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        val colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = acc, selectedTextColor = acc, indicatorColor = Color.Transparent,
+                        )
+                        NavigationBarItem(tab == 0, { tab = 0; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null }, { Icon(Icons.Filled.Home, null) }, label = { Text("Listen Now") }, colors = colors)
+                        NavigationBarItem(tab == 1, { tab = 1; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null }, { Icon(Icons.Filled.Search, null) }, label = { Text("Search") }, colors = colors)
+                        NavigationBarItem(tab == 2, { tab = 2; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null }, { Icon(Icons.Filled.LibraryMusic, null) }, label = { Text("Library") }, colors = colors)
+                    }
+                }
+            },
+        ) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) {
+                val a = vm.album
+                val pl = vm.playlist
+                val ap = ArtistNav.page
+                if (a != null) {
+                    AlbumScreen(vm, a)
+                } else if (pl != null) {
+                    PlaylistScreen(vm, pl)
+                } else if (ap != null) {
+                    ArtistScreen(vm, ap, jelly)
+                } else if (SeeAllNav.kind != null) {
+                    SeeAllScreen(vm, jelly)
+                } else when (tab) {
+                    0 -> HomeScreen(vm)
+                    1 -> SearchScreen(vm)
+                    else -> LibraryScreen(vm)
+                }
+            }
+        }
+        PlayerHost(vm)
+    }
+}
+
+@Composable
+fun AlbumCard(a: AlbumLite, onClick: () -> Unit) {
+    Column(Modifier.width(160.dp).clickable { onClick() }) {
+        AsyncImage(
+            model = a.cover, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(160.dp).clip(RoundedCornerShape(8.dp)).background(Placeholder),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+        Text(a.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun MixCover(covers: List<String>, size: Dp, radius: Dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(radius)).background(Placeholder), contentAlignment = Alignment.Center) {
+        if (covers.size >= 4) {
+            Column(Modifier.fillMaxSize()) {
+                for (r in 0..1) {
+                    Row(Modifier.weight(1f).fillMaxWidth()) {
+                        for (c in 0..1) {
+                            AsyncImage(
+                                model = covers[r * 2 + c], contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (covers.isNotEmpty()) {
+            AsyncImage(
+                model = covers[0], contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(Icons.Filled.MusicNote, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(size / 3))
+        }
+    }
+}
+
+@Composable
+fun MixCard(name: String, count: Int, covers: List<String>, onClick: () -> Unit) {
+    Column(Modifier.width(140.dp).clickable { onClick() }) {
+        MixCover(covers, 140.dp, 8.dp)
+        Spacer(Modifier.height(6.dp))
+        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+        Text(
+            if (count > 0) "$count tracks" else "Playlist",
+            maxLines = 1, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+fun ArtistAvatar(a: ArtistLite, size: Dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(Placeholder), contentAlignment = Alignment.Center) {
+        Text(a.name.take(1).uppercase(), fontSize = (size.value / 2.5f).sp, color = Color.White)
+        if (a.cover.isNotEmpty()) {
+            AsyncImage(
+                model = a.cover, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+fun ArtistCard(a: ArtistLite, onClick: () -> Unit) {
+    Column(Modifier.width(110.dp).clickable { onClick() }, horizontalAlignment = Alignment.CenterHorizontally) {
+        ArtistAvatar(a, 110.dp)
+        Spacer(Modifier.height(6.dp))
+        Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+fun AlbumRow(a: AlbumLite, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AsyncImage(
+            model = a.cover, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOf(a.artist, a.year).filter { it.isNotBlank() }.joinToString(" - "),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+fun SectionHeader(title: String, trailing: String? = null, onTrailing: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (trailing != null) {
+            TextButton(onClick = onTrailing) { Text(trailing, color = acc) }
+        }
+    }
+}
+
+private fun mix(id: String, name: String, tracks: List<TrackLite>): PlaylistFull =
+    PlaylistFull(PlaylistLite(id, name, tracks.firstOrNull()?.cover.orEmpty(), tracks.size), tracks)
+
+@Composable
+fun HomeScreen(vm: MainVM) {
+    val scope = rememberCoroutineScope()
+    val jelly = rememberJelly(vm)
+    var favs by remember { mutableStateOf<List<AlbumLite>>(emptyList()) }
+    LaunchedEffect(jelly, vm.offline, vm.album) {
+        val j = jelly
+        if (j == null || vm.offline) return@LaunchedEffect
+        try {
+            favs = j.favoriteAlbums()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logs.w("home", "Could not load favourite albums: ${e.message}")
+        }
+    }
+    val sections = if (vm.offline) {
+        listOf("Downloaded" to vm.dl.albums.map { it.info }).filter { it.second.isNotEmpty() }
+    } else {
+        listOf("Favourites" to favs).filter { it.second.isNotEmpty() }
+    }
+    val mixes = buildList {
+        add(mix("mix:reco", "Recommended for You", vm.recommended))
+        add(mix("mix:global", "Trending - Global", vm.trendGlobal))
+        for (t in vm.trendByCountry) add(mix("mix:local:" + t.code, "Trending - ${Charts.countryName(t.code)}", t.tracks))
+    }
+    var top by remember { mutableStateOf(if (TopCache.offline == vm.offline) TopCache.list else emptyList()) }
+    LaunchedEffect(vm.offline, vm.nowId) {
+        val fresh = TopCache.offline == vm.offline && System.currentTimeMillis() - TopCache.at < 120_000L
+        if (fresh) {
+            top = TopCache.list
+        } else {
+            try {
+                val l = ArtistApi.topArtists(vm)
+                TopCache.list = l
+                TopCache.at = System.currentTimeMillis()
+                TopCache.offline = vm.offline
+                top = l
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w("home", "Could not load top artists: ${e.message}")
+            }
+        }
+    }
+    val homeState = androidx.compose.foundation.lazy.rememberLazyListState()
+    Column(Modifier.fillMaxSize()) {
+    HomeHeader(homeState, vm.store.server)
+    ScrollbarLazyColumn(Modifier.weight(1f).fillMaxWidth(), state = homeState, contentPadding = PaddingValues(bottom = 16.dp)) {
+        if (vm.offline) {
+            item { Text("Offline mode. Showing downloads only.", color = acc, modifier = Modifier.padding(horizontal = 16.dp)) }
+        }
+        if (vm.status.isNotEmpty()) {
+            item { Text(vm.status, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+        }
+        item {
+            Column(Modifier.fillMaxWidth()) {
+                SectionHeader("Discover")
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(mixes) { m ->
+                        MixCard(m.info.name, m.tracks.size, m.tracks.map { it.cover }.distinct().take(4)) { vm.playlist = m }
+                    }
+                }
+            }
+        }
+        if (vm.playlists.isNotEmpty()) {
+            item {
+                Column(Modifier.fillMaxWidth()) {
+                    SectionHeader("Playlists", "See all") { SeeAllNav.kind = "playlists" }
+                    PlaylistsRow(vm) { p -> vm.openPlaylist(p) }
+                }
+            }
+        }
+        if (top.isNotEmpty()) {
+            item {
+                Column(Modifier.fillMaxWidth()) {
+                    SectionHeader("Top Artists", "See all") { SeeAllNav.kind = "artists" }
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(top) { a -> ArtistCard(a) { openArtistPage(scope, vm, jelly, a) } }
+                    }
+                }
+            }
+        }
+        if (sections.isEmpty()) {
+            item {
+                Text(
+                    if (vm.offline) "Nothing downloaded yet. Turn off offline mode, open an album and tap Download."
+                    else if (vm.loadingHome) "Loading..."
+                    else "No favourite albums yet. Open an album and tap the heart.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
+                )
+                if (vm.error.isNotEmpty()) Text(vm.error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+            }
+        }
+        items(sections) { (title, list) ->
+            if (title == "Favourites") {
+                SectionHeader(title, "See all") { SeeAllNav.kind = "favourites" }
+            } else {
+                Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 8.dp))
+            }
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(list) { AlbumCard(it) { vm.openAlbum(it) } }
+            }
+        }
+    }
+    }
+}
+
+@Composable
+fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
+    val scope = rememberCoroutineScope()
+    var shuffling by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var q by remember { mutableStateOf("") }
+    val applied = rememberApplied(q)
+    val topShown = p.top.withIndex().filter { matchesQuery(applied, it.value.title, it.value.album) }
+    val albumsShown = p.albums.filter { matchesQuery(applied, it.title, it.year) }
+    ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { ArtistNav.page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
+                    Spacer(Modifier.weight(1f))
+                    SearchToggle(searching) { searching = !searching; if (!searching) q = "" }
+                    DownloadAction(vm, p.info.name) { planForTracks(vm, ArtistApi.allTracks(vm, jelly, p.info)) }
+                }
+                ArtistAvatar(p.info, 140.dp)
+                Spacer(Modifier.height(12.dp))
+                Text(p.info.name, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(12.dp))
+                WideButton(if (shuffling) "Loading tracks..." else "Shuffle all albums", Icons.Filled.Shuffle, !shuffling && !p.loading) {
+                    shuffling = true
+                    vm.status = ""
+                    scope.launch {
+                        try {
+                            val t = ArtistApi.allTracks(vm, jelly, p.info)
+                            if (t.isEmpty()) vm.status = "No tracks found for this artist" else vm.playList(t, t.indices.random(), true)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Logs.w("artist", "Shuffle failed: ${e.message}")
+                            vm.status = "Could not load this artist's tracks"
+                        } finally {
+                            shuffling = false
+                        }
+                    }
+                }
+                if (vm.status.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(vm.status, fontSize = 13.sp, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        if (searching) item { DetailSearchField(q, { q = it }, "Search songs and albums") }
+    item { SectionHeader("Top songs") }
+        if (p.loading) {
+            item { Text("Loading...", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+        } else if (p.top.isEmpty()) {
+            item { Text("No songs found", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+        }
+        items(topShown) { iv ->
+    val i = iv.index
+    val t = iv.value
+            val on = vm.nowId == t.id
+            Row(Modifier.fillMaxWidth().clickable { vm.playList(p.top, i) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(
+                    model = t.cover, contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
+                    Text(t.album, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            HorizontalDivider(Modifier.padding(start = 16.dp))
+        }
+        if (albumsShown.isNotEmpty()) {
+            item { SectionHeader("Albums") }
+            item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(albumsShown) { a -> AlbumCard(a) { vm.openAlbum(a) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchTrackRow(vm: MainVM, t: TrackLite, playing: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AsyncImage(
+            model = t.cover, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (playing) acc else MaterialTheme.colorScheme.onSurface)
+            Text(
+                listOf(t.artist, t.album).filter { it.isNotBlank() }.joinToString(" - "),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TrackRowMenu(vm, t)
+    }
+}
+
+@Composable
+fun SearchPlaylistRow(p: PlaylistLite, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        MixCover(listOf(p.cover), 56.dp, 6.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Playlist - ${p.count} tracks", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun SearchArtistRow(a: ArtistLite, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        ArtistAvatar(a, 56.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Artist", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun SearchScreen(vm: MainVM) {
+    var q by remember { mutableStateOf(SearchQuery.text) }
+    val jelly = rememberJelly(vm)
+    var res by remember {
+        mutableStateOf(if (SearchCache.q == q.trim() && SearchCache.offline == vm.offline) SearchCache.results else null)
+    }
+    var busy by remember { mutableStateOf(false) }
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(q, vm.offline) {
+        val t = q.trim()
+        if (t.isEmpty()) {
+            res = null
+            SearchCache.q = ""
+            SearchCache.results = null
+            return@LaunchedEffect
+        }
+        if (SearchCache.q == t && SearchCache.offline == vm.offline && SearchCache.results != null) {
+            res = SearchCache.results
+            return@LaunchedEffect
+        }
+        delay(300)
+        busy = true
+        try {
+            val r = SearchEngine.search(vm, jelly, t)
+            res = r
+            SearchCache.q = t
+            SearchCache.offline = vm.offline
+            SearchCache.results = r
+        } finally {
+            busy = false
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Text("Search", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp))
+        OutlinedTextField(
+            value = q, onValueChange = { q = it; SearchQuery.text = it },
+            placeholder = { Text(if (vm.offline) "Search downloads" else "Songs, albums, playlists, artists") },
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = {
+                if (q.isNotEmpty()) IconButton(onClick = { q = ""; SearchQuery.text = "" }) { Icon(Icons.Filled.Close, "Clear") }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { }),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        )
+        if (busy) Text("Searching...", modifier = Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    
