@@ -945,9 +945,9 @@ fun HomeScreen(vm: MainVM) {
         }
     }
     val homeState = androidx.compose.foundation.lazy.rememberLazyListState()
-    Box(Modifier.fillMaxSize()) {
-    ScrollbarLazyColumn(Modifier.fillMaxSize(), state = homeState, contentPadding = PaddingValues(bottom = 16.dp)) {
-        item { Spacer(Modifier.height(HomeHeaderHeight)) }
+    Column(Modifier.fillMaxSize()) {
+    HomeHeader(homeState, vm.store.server)
+    ScrollbarLazyColumn(Modifier.weight(1f).fillMaxWidth(), state = homeState, contentPadding = PaddingValues(bottom = 16.dp)) {
         if (vm.offline) {
             item { Text("Offline mode. Showing downloads only.", color = acc, modifier = Modifier.padding(horizontal = 16.dp)) }
         }
@@ -1000,7 +1000,6 @@ fun HomeScreen(vm: MainVM) {
             }
         }
     }
-    HomeHeader(homeState, vm.store.server, Modifier.align(Alignment.TopStart))
     }
 }
 
