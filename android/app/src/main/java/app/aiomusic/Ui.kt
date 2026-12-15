@@ -915,10 +915,22 @@ private fun mix(id: String, name: String, tracks: List<TrackLite>): PlaylistFull
 fun HomeScreen(vm: MainVM) {
     val scope = rememberCoroutineScope()
     val jelly = rememberJelly(vm)
+    var favs by remember { mutableStateOf<List<AlbumLite>>(emptyList()) }
+    LaunchedEffect(jelly, vm.offline, vm.album) {
+        val j = jelly
+        if (j == null || vm.offline) return@LaunchedEffect
+        try {
+            favs = j.favoriteAlbums()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logs.w("home", "Could not load favourite albums: ${e.message}")
+        }
+    }
     val sections = if (vm.offline) {
         listOf("Downloaded" to vm.dl.albums.map { it.info }).filter { it.second.isNotEmpty() }
     } else {
-        listOf("Recently Added" to vm.recent).filter { it.second.isNotEmpty() }
+        listOf("Favourites" to favs).filter { it.second.isNotEmpty() }
     }
     val mixes = buildList {
         add(mix("mix:reco", "Recommended for You", vm.recommended))
@@ -987,7 +999,7 @@ fun HomeScreen(vm: MainVM) {
                 Text(
                     if (vm.offline) "Nothing downloaded yet. Turn off offline mode, open an album and tap Download."
                     else if (vm.loadingHome) "Loading..."
-                    else "No albums found. Check that your Jellyfin music library has finished scanning.",
+                    else "No favourite albums yet. Open an album and tap the heart.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
                 )
                 if (vm.error.isNotEmpty()) Text(vm.error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
