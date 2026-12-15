@@ -1335,7 +1335,12 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
                 MixCover(covers, 220.dp, 10.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(p.info.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                Text("${tracks.size} tracks", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val countReady = when (p.info.id) {
+                    "mix:reco" -> !vm.recoLoading
+                    "mix:global", "mix:local" -> !vm.trendLoading
+                    else -> vm.playlistLoadingId != p.info.id
+                }
+                Text(if (countReady) "${tracks.size} tracks" else "Loading...", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     PillButton("Play", Icons.Filled.PlayArrow) { vm.playList(tracks, 0) }

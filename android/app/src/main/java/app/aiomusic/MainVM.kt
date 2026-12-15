@@ -80,6 +80,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     var country by mutableStateOf(LocalPrefs.country(app))
     var playlists by mutableStateOf<List<PlaylistLite>>(emptyList())
     var playlist by mutableStateOf<PlaylistFull?>(null)
+    var playlistLoadingId by mutableStateOf<String?>(null)
 
     var nowTitle by mutableStateOf("")
     var nowArtist by mutableStateOf("")
@@ -638,6 +639,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         val j = jelly ?: return
         val saved = j.cachedPlaylist(p.id)
         playlist = PlaylistFull(p, saved ?: emptyList())
+        playlistLoadingId = if (saved == null && !offline) p.id else null
         if (offline) return
         viewModelScope.launch {
             try {
@@ -655,6 +657,8 @@ class MainVM(app: Application) : AndroidViewModel(app) {
                 } else {
                     Logs.w("browse", "Showing saved playlist ${p.name}: ${e.message}")
                 }
+            } finally {
+                if (playlistLoadingId == p.id) playlistLoadingId = null
             }
         }
     }
