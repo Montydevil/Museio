@@ -980,7 +980,7 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
 }
 
 @Composable
-fun SearchTrackRow(t: TrackLite, playing: Boolean, onClick: () -> Unit) {
+fun SearchTrackRow(vm: MainVM, t: TrackLite, playing: Boolean, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         AsyncImage(
             model = t.cover, contentDescription = null, contentScale = ContentScale.Crop,
@@ -996,6 +996,7 @@ fun SearchTrackRow(t: TrackLite, playing: Boolean, onClick: () -> Unit) {
             )
         }
         Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TrackRowMenu(vm, t)
     }
 }
 
@@ -1093,7 +1094,7 @@ fun SearchScreen(vm: MainVM) {
                             val shown = if (expanded["tracks"] == true) all else all.take(8)
                             item(key = "h-tracks") { SectionHeader("Songs") }
                             itemsIndexed(shown, key = { _, t -> "t-" + t.id }) { i, t ->
-                                SearchTrackRow(t, vm.nowId == t.id) { vm.playList(all, i) }
+                                SearchTrackRow(vm, t, vm.nowId == t.id) { vm.playList(all, i) }
                             }
                             if (all.size > 8) item(key = "m-tracks") {
                                 TextButton(onClick = { expanded["tracks"] = expanded["tracks"] != true }, modifier = Modifier.padding(horizontal = 8.dp)) {

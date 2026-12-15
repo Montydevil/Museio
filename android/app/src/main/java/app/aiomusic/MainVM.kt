@@ -216,6 +216,15 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         queueIndex = i
     }
 
+    fun addQueueItem(item: MediaItem): Boolean {
+        val c = controller ?: return false
+        val wasEmpty = c.mediaItemCount == 0
+        c.addMediaItem(item)
+        if (wasEmpty) c.prepare()
+        if (showQueue) refreshQueue()
+        return true
+    }
+
     fun addNowToQueue(): Boolean {
         val c = controller ?: return false
         val item = c.currentMediaItem ?: return false
