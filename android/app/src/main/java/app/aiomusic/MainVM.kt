@@ -362,6 +362,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun checkUpdate(manual: Boolean) {
+        Updater.removeInstalled(getApplication<Application>())
         if (offline) {
             if (manual) updateMsg = "Turn off offline mode to check for updates"
             return

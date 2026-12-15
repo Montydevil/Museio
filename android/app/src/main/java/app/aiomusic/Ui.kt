@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -109,33 +110,77 @@ fun openArtistPage(scope: CoroutineScope, vm: MainVM, jelly: Jelly?, a: ArtistLi
 
 @Composable
 fun UpdateBanner(vm: MainVM, modifier: Modifier) {
+    var showNotes by remember { mutableStateOf(false) }
     val u = vm.update
     if (u == null || vm.updateDismissed) return
+    val shape = RoundedCornerShape(18.dp)
+    val msg = vm.updateMsg
+    val failed = msg.startsWith("Update failed")
+    val sub = when {
+        vm.updating -> "Downloading ${(vm.updateProgress * 100).toInt()}%"
+        failed || msg.startsWith("Allow") || msg.startsWith("Opening") -> msg
+        else -> "Update available"
+    }
+    val title = if (u.sizeBytes > 0) "${u.version} - ${fmtSize(u.sizeBytes)}" else u.version
     Surface(
         modifier.statusBarsPadding().padding(12.dp).fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shadowElevation = 6.dp,
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = 8.dp,
     ) {
-        Column(Modifier.padding(14.dp)) {
-            Text("Update available: ${u.version}", fontWeight = FontWeight.SemiBold)
-            Text("You have ${vm.appVersion}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.glass(shape, strength = 0.8f)) {
             if (vm.updating) {
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(progress = vm.updateProgress, color = acc, modifier = Modifier.fillMaxWidth())
-            } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { vm.updateDismissed = true }) { Text("Later") }
-                    Button(
-                        onClick = { vm.installUpdate() },
-                        colors = ButtonDefaults.buttonColors(containerColor = acc, contentColor = MaterialTheme.colorScheme.onPrimary),
-                    ) { Text("Update") }
+                Box(Modifier.matchParentSize()) {
+                    Box(
+                        Modifier.fillMaxHeight()
+                            .fillMaxWidth(vm.updateProgress.coerceIn(0f, 1f))
+                            .background(acc.copy(alpha = 0.30f)),
+                    )
                 }
             }
-            if (vm.updateMsg.isNotEmpty()) {
-                Text(vm.updateMsg, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Download, null, tint = acc, modifier = Modifier.size(30.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = { showNotes = true }) { Icon(Icons.Filled.Info, "Release notes") }
+                Button(
+                    onClick = { vm.installUpdate() },
+                    enabled = !vm.updating,
+                    colors = ButtonDefaults.buttonColors(containerColor = acc, contentColor = MaterialTheme.colorScheme.onPrimary),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                ) { Text(if (vm.updating) "..." else if (failed) "Retry" else "Update") }
+                if (!vm.updating) {
+                    IconButton(onClick = { vm.updateDismissed = true }) { Icon(Icons.Filled.Close, "Later") }
+                }
             }
         }
+    }
+    if (showNotes) {
+        AlertDialog(
+            onDismissRequest = { showNotes = false },
+            title = {
+                Column {
+                    Text("Release notes")
+                    Text(u.version, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Text(if (u.notes.isBlank()) "No release notes provided." else Updater.cleanNotes(u.notes))
+                }
+            },
+            confirmButton = { TextButton(onClick = { showNotes = false }) { Text("Close") } },
+        )
     }
 }
 

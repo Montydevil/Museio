@@ -15,7 +15,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-data class UpdateInfo(val version: String, val apkUrl: String, val notes: String)
+data class UpdateInfo(val version: String, val apkUrl: String, val notes: String, val sizeBytes: Long = 0L)
 
 object Updater {
     private const val REPO = "Montydevil/aiomusic"
@@ -54,16 +54,18 @@ object Updater {
             val tag = o.optString("tag_name")
             val assets = o.optJSONArray("assets")
             var url = ""
+            var size = 0L
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
                     if (a.optString("name").endsWith(".apk")) {
                         url = a.optString("browser_download_url")
+                        size = a.optLong("size")
                         break
                     }
                 }
             }
-            if (tag.isEmpty() || url.isEmpty()) null else UpdateInfo(tag.trimStart('v', 'V'), url, o.optString("body"))
+            if (tag.isEmpty() || url.isEmpty()) null else UpdateInfo(tag.trimStart('v', 'V'), url, o.optString("body"), size)
         }
     }
 
@@ -123,10 +125,28 @@ object Updater {
         return true
     }
 
-    fun cleanup(ctx: Context) {
+    fun removeInstalled(ctx: Context) {
         try {
-            File(ctx.cacheDir, "updates").listFiles()?.forEach { it.delete() }
+            val now = installed(ctx)
+            File(ctx.cacheDir, "updates").listFiles()?.forEach { f ->
+                val v = f.name.removePrefix("museio-").removeSuffix(".apk")
+                if (f.name.endsWith(".apk") && !newer(v, now)) {
+                    f.delete()
+                    Logs.i("update", "Removed the installed update file ${f.name}")
+                }
+            }
         } catch (_: Exception) {
         }
     }
+
+    fun cleanup(ctx: Context) {
+        try {
+            File(ctx.cacheDir, "updates/museio.part").delete()
+        } catch (_: Exception) {
+        }
+        removeInstalled(ctx)
+    }
+
+    fun cleanNotes(raw: String): String =
+        raw.lines().joinToString("\n") { it.trimStart('#', '>', ' ').replace("**", "") }.trim()
 }
