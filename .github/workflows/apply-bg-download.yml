@@ -1,0 +1,109 @@
+name: Apply background download
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-bg-download.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          base = Path('android/app/src/main/java/app/aiomusic')
+
+          def edit(s, old, new):
+              ol = [x.strip() for x in old.strip('\n').split('\n')]
+              lines = s.split('\n')
+              hits = [i for i in range(len(lines) - len(ol) + 1) if [x.strip() for x in lines[i:i + len(ol)]] == ol]
+              assert len(hits) == 1, (len(hits), old)
+              i = hits[0]
+              ind = len(lines[i]) - len(lines[i].lstrip())
+              nl = new.strip('\n').split('\n')
+              first = next(x for x in nl if x.strip())
+              off = len(first) - len(first.lstrip())
+              out = [(' ' * ind + x[off:]) if x.strip() else '' for x in nl]
+              lines[i:i + len(ol)] = out
+              return '\n'.join(lines)
+
+          f = base / 'DownloadDialog.kt'
+          s = f.read_text()
+          s = edit(s, '''
+          if (p != null && f != null && j != null) {
+          ''', '''
+          if (p != null && f != null && j != null) {
+              onClose()
+          ''')
+          f.write_text(s)
+
+          f = base / 'DownloadedMark.kt'
+          s = f.read_text()
+          s += '''
+
+          @Composable
+          fun TrackDlMark(vm: MainVM, id: String, sizeDp: Dp = 16.dp) {
+              val done = vm.dl.files.containsKey(id)
+              val p = vm.dl.progress[id]
+              val theme = acc
+              val grey = Color(0xFF8E8E93)
+              androidx.compose.foundation.layout.Box(Modifier.size(sizeDp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                  if (done) {
+                      DownloadedMark(sizeDp = sizeDp, tint = theme)
+                  } else if (p != null) {
+                      DownloadedMark(sizeDp = sizeDp * 0.6f, tint = grey)
+                      Canvas(Modifier.size(sizeDp)) {
+                          val sw = size.width * 0.1f
+                          val box = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw)
+                          val tl = Offset(sw / 2, sw / 2)
+                          drawArc(grey.copy(alpha = 0.3f), 0f, 360f, false, topLeft = tl, size = box, style = Stroke(width = sw))
+                          drawArc(theme, -90f, 360f * p.coerceIn(0.03f, 1f), false, topLeft = tl, size = box, style = Stroke(width = sw, cap = StrokeCap.Round))
+                      }
+                  }
+              }
+          }
+          '''
+          f.write_text(s)
+
+          f = base / 'Ui.kt'
+          lines = f.read_text().split('\n')
+          starts = [i for i, l in enumerate(lines) if re.match(r'(private |internal )?fun \w+', l)]
+          cands = []
+          for n, i in enumerate(starts):
+              e = starts[n + 1] if n + 1 < len(starts) else len(lines)
+              while e > i + 1 and (lines[e - 1].strip() == '' or lines[e - 1].startswith('@')):
+                  e -= 1
+              body = '\n'.join(lines[i:e])
+              if 'DownloadedMark(' in body and 'progress' in body and e - i <= 40:
+                  cands.append((i, e))
+          assert len(cands) == 1, cands
+          i, e = cands[0]
+          sig = lines[i]
+          assert sig.rstrip().endswith('{'), sig
+          params = re.findall(r'(\w+)\s*:\s*([\w.<>?]+)', sig[sig.index('('):])
+          vm = [n for n, t in params if t == 'MainVM']
+          assert len(vm) == 1, sig
+          ids = [n for n, t in params if t == 'String' and n.lower() in ('id', 'trackid')]
+          objs = [n for n, t in params if t in ('TrackLite', 'TrackInfo')]
+          if len(ids) == 1:
+              idx = ids[0]
+          elif len(objs) == 1:
+              idx = objs[0] + '.id'
+          else:
+              raise AssertionError(sig)
+          dps = [n for n, t in params if t == 'Dp']
+          args = vm[0] + ', ' + idx + (', sizeDp = ' + dps[0] if dps else '')
+          lines[i:e] = [sig, '    TrackDlMark(' + args + ')', '}']
+          f.write_text('\n'.join(lines))
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add android/app/src/main/java/app/aiomusic
+          git commit -m 'Background downloads with per-track progress ring and theme-coloured done icon'
+          git push origin HEAD:main
