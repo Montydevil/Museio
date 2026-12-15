@@ -1,0 +1,31 @@
+name: Fix scrollbar import
+
+on:
+  push:
+    paths:
+      - '.github/workflows/fix-scrollbar-import.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Remove the bad import
+        run: |
+          F=android/app/src/main/java/app/aiomusic/ListScrollbar.kt
+          if ! grep -q '^import androidx.compose.foundation.layout.matchParentSize$' "$F"; then
+            echo 'Nothing to fix'
+            exit 0
+          fi
+          sed -i '/^import androidx.compose.foundation.layout.matchParentSize$/d' "$F"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add "$F"
+          git commit -m "Build fix: remove invalid matchParentSize import in ListScrollbar.kt"
+          git push origin HEAD:main
