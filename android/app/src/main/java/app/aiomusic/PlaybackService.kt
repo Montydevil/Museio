@@ -6,10 +6,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import androidx.media3.cast.CastPlayer
-import androidx.media3.cast.DefaultMediaItemConverter
-import androidx.media3.cast.MediaItemConverter
-import androidx.media3.cast.SessionAvailabilityListener
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -23,8 +19,15 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaQueueItem
+import com.google.android.gms.cast.MediaSeekOptions
+import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastSession
+import com.google.android.gms.cast.framework.SessionManagerListener
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
+import com.google.android.gms.common.images.WebImage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,7 +40,6 @@ import org.json.JSONObject
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var exo: ExoPlayer? = null
-    private var cast: CastPlayer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastArt = "\u0000"
 
@@ -48,18 +50,16 @@ class PlaybackService : MediaSessionService() {
     private var savedPlay = false
     private var savedRepeat = Player.REPEAT_MODE_OFF
     private var savedShuffle = false
-    private var swapping = false
     private var ticks = 0
-    private var castStart = 0
-    private var castCount = 0
 
-    private val castConverter = object : MediaItemConverter {
-        private val base = DefaultMediaItemConverter()
-
-        override fun toMediaQueueItem(mediaItem: MediaItem): MediaQueueItem = base.toMediaQueueItem(castItem(mediaItem))
-
-        override fun toMediaItem(item: MediaQueueItem): MediaItem = base.toMediaItem(item)
-    }
+    private var castCtx: CastContext? = null
+    private var client: RemoteMediaClient? = null
+    private var mirroring = false
+    private var savedVolume = 1f
+    private var remoteContentId: String? = null
+    private var lastLocalCmd = 0L
+    private var lastQueueLoad = 0L
+    private val castIds = mutableListOf<String>()
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -73,8 +73,8 @@ class PlaybackService : MediaSessionService() {
     private val listener = object : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) {
             pushWidget(p)
-            if (p === session?.player && !swapping) {
-                if (p === exo && p.mediaItemCount == 0 && events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+            if (p === session?.player) {
+                if (p.mediaItemCount == 0 && events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                     savedItems = emptyList()
                     savedIndex = 0
                     savedPos = 0L
@@ -93,7 +93,35 @@ class PlaybackService : MediaSessionService() {
             Logs.e("player", "Playback error ${error.errorCodeName}: ${error.message}")
         }
 
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (!mirroring || mediaItem == null) return
+            if (mediaItem.mediaId == remoteContentId) {
+                extendCastQueue()
+                return
+            }
+            Logs.i("cast", "Track changed, loading it on the Cast device")
+            loadOnCast(0L, exo?.playWhenReady ?: true)
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!mirroring) return
+            lastLocalCmd = System.currentTimeMillis()
+            try {
+                if (playWhenReady) client?.play() else client?.pause()
+            } catch (e: Exception) {
+                Logs.w("cast", "Could not mirror play/pause: ${e.message}")
+            }
+        }
+
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (mirroring && reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex == newPosition.mediaItemIndex) {
+                lastLocalCmd = System.currentTimeMillis()
+                try {
+                    client?.seek(MediaSeekOptions.Builder().setPosition(newPosition.positionMs).build())
+                } catch (e: Exception) {
+                    Logs.w("cast", "Could not mirror seek: ${e.message}")
+                }
+            }
             val item = oldPosition.mediaItem ?: return
             if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex) return
             val listened = when (reason) {
@@ -107,6 +135,51 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) session?.player?.currentMediaItem?.let { note(it, true) }
         }
+    }
+
+    private val remoteCallback = object : RemoteMediaClient.Callback() {
+        override fun onStatusUpdated() {
+            val c = client ?: return
+            val status = c.mediaStatus ?: return
+            val p = exo ?: return
+            val now = System.currentTimeMillis()
+            val remoteId = status.mediaInfo?.contentId
+            if (remoteId != null && now - lastQueueLoad > 5000L && castIds.contains(remoteId) && remoteId != remoteContentId) {
+                remoteContentId = remoteId
+                if (remoteId != p.currentMediaItem?.mediaId) followRemoteSkip(remoteId)
+            }
+            if (now - lastLocalCmd < 3000L) return
+            val state = status.playerState
+            if (state == MediaStatus.PLAYER_STATE_PAUSED && p.playWhenReady) {
+                Logs.i("cast", "Cast device paused, pausing the phone player")
+                p.pause()
+            } else if (state == MediaStatus.PLAYER_STATE_PLAYING && !p.playWhenReady) {
+                Logs.i("cast", "Cast device resumed, resuming the phone player")
+                p.play()
+            }
+        }
+    }
+
+    private val sessionListener = object : SessionManagerListener<CastSession> {
+        override fun onSessionStarted(s: CastSession, sessionId: String) = startMirroring()
+
+        override fun onSessionResumed(s: CastSession, wasSuspended: Boolean) = startMirroring()
+
+        override fun onSessionEnded(s: CastSession, error: Int) = stopMirroring()
+
+        override fun onSessionStartFailed(s: CastSession, error: Int) {
+            Logs.e("cast", "Cast session failed to start (code $error)")
+        }
+
+        override fun onSessionStarting(s: CastSession) {}
+
+        override fun onSessionEnding(s: CastSession) {}
+
+        override fun onSessionResuming(s: CastSession, sessionId: String) {}
+
+        override fun onSessionResumeFailed(s: CastSession, error: Int) {}
+
+        override fun onSessionSuspended(s: CastSession, reason: Int) {}
     }
 
     override fun onCreate() {
@@ -136,26 +209,12 @@ class PlaybackService : MediaSessionService() {
     private fun prefs() = applicationContext.getSharedPreferences("museio_queue", Context.MODE_PRIVATE)
 
     private fun capture(full: Boolean) {
-        if (swapping) return
         val p = session?.player ?: return
         if (p.mediaItemCount == 0) return
-        if (p === exo) {
-            if (full || p.mediaItemCount != savedItems.size) {
-                savedItems = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
-            }
-            savedIndex = p.currentMediaItemIndex.coerceAtLeast(0)
-        } else {
-            if (p.mediaItemCount != castCount) {
-                val byId = savedItems.associateBy { it.mediaId }
-                savedItems = (0 until p.mediaItemCount).map { i ->
-                    val m = p.getMediaItemAt(i)
-                    byId[m.mediaId] ?: m
-                }
-                castStart = 0
-                castCount = savedItems.size
-            }
-            savedIndex = (castStart + p.currentMediaItemIndex).coerceAtLeast(0)
+        if (full || p.mediaItemCount != savedItems.size) {
+            savedItems = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
         }
+        savedIndex = p.currentMediaItemIndex.coerceAtLeast(0)
         savedPos = p.currentPosition.coerceAtLeast(0L)
         savedPlay = p.playWhenReady
         savedRepeat = p.repeatMode
@@ -232,76 +291,132 @@ class PlaybackService : MediaSessionService() {
     private fun initCast() {
         try {
             val cc = CastContext.getSharedInstance(applicationContext)
-            val cp = CastPlayer(cc, castConverter)
-            cp.addListener(listener)
-            cp.setSessionAvailabilityListener(object : SessionAvailabilityListener {
-                override fun onCastSessionAvailable() {
-                    swapTo(cp)
-                }
-
-                override fun onCastSessionUnavailable() {
-                    exo?.let { swapTo(it) }
-                }
-            })
-            cast = cp
+            castCtx = cc
+            cc.sessionManager.addSessionManagerListener(sessionListener, CastSession::class.java)
+            if (cc.sessionManager.currentCastSession?.isConnected == true) startMirroring()
         } catch (e: Exception) {
-            Logs.w("cast", "Cast player not started: ${e.message}")
+            Logs.w("cast", "Cast not started: ${e.message}")
         }
     }
 
-    private fun castItem(item: MediaItem): MediaItem {
+    private fun castUrl(id: String): String? {
         val st = Store(applicationContext)
-        val id = item.mediaId
-        if (st.server.isEmpty() || st.token.isEmpty() || id.isEmpty()) return item
-        val url = "${st.server}/Audio/${enc(id)}/universal?UserId=${enc(st.userId)}&api_key=${st.token}" +
+        if (st.server.isEmpty() || st.token.isEmpty() || id.isEmpty()) return null
+        return "${st.server}/Audio/${enc(id)}/universal?UserId=${enc(st.userId)}&api_key=${st.token}" +
             "&Container=mp3,aac,flac,ogg,opus&TranscodingContainer=mp3&AudioCodec=mp3"
-        return item.buildUpon().setUri(url).setMimeType("audio/mpeg").build()
     }
 
-    private fun swapTo(to: Player) {
-        val s = session ?: return
-        val from = s.player
-        if (from === to) return
-        capture(true)
-        swapping = true
-        var play = savedPlay
-        try {
-            val items = savedItems
-            val index = savedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-            val pos = savedPos
-            play = if (from.mediaItemCount > 0) from.playWhenReady else savedPlay
-            from.pause()
-            if (items.isNotEmpty()) {
-                if (to === cast) {
-                    val end = (index + CAST_WINDOW).coerceAtMost(items.size)
-                    val list = items.subList(index, end)
-                    castStart = index
-                    castCount = list.size
-                    Logs.i("cast", "Sending ${list.size} of ${items.size} tracks to the Cast device")
-                    to.setMediaItems(list, 0, pos)
-                } else {
-                    to.setMediaItems(items, index, pos)
-                }
-                to.repeatMode = savedRepeat
-                to.shuffleModeEnabled = savedShuffle
-                to.playWhenReady = play
-                to.prepare()
-            }
-            from.stop()
-            from.clearMediaItems()
-            s.player = to
-        } catch (e: Exception) {
-            Logs.e("cast", "Could not switch output: ${e.javaClass.simpleName}: ${e.message}")
-            try {
-                from.playWhenReady = play
-            } catch (_: Exception) {
-            }
+    private fun queueItem(item: MediaItem, autoplay: Boolean): MediaQueueItem? {
+        val url = castUrl(item.mediaId) ?: return null
+        val md = item.mediaMetadata
+        val meta = com.google.android.gms.cast.MediaMetadata(com.google.android.gms.cast.MediaMetadata.MEDIA_TYPE_MUSIC_TRACK)
+        meta.putString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE, md.title?.toString().orEmpty())
+        meta.putString(com.google.android.gms.cast.MediaMetadata.KEY_ARTIST, md.artist?.toString().orEmpty())
+        meta.putString(com.google.android.gms.cast.MediaMetadata.KEY_ALBUM_TITLE, md.albumTitle?.toString().orEmpty())
+        val art = md.artworkUri?.toString().orEmpty()
+        if (art.startsWith("http")) meta.addImage(WebImage(Uri.parse(art)))
+        val info = MediaInfo.Builder(item.mediaId)
+            .setContentUrl(url)
+            .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+            .setContentType("audio/mpeg")
+            .setMetadata(meta)
+            .build()
+        return MediaQueueItem.Builder(info).setAutoplay(autoplay).setPreloadTime(15.0).build()
+    }
+
+    private fun startMirroring() {
+        val player = exo ?: return
+        val rc = castCtx?.sessionManager?.currentCastSession?.remoteMediaClient
+        if (rc == null) {
+            Logs.w("cast", "Cast session has no remote media client")
             return
-        } finally {
-            swapping = false
         }
-        persist()
-        Logs.i("cast", if (to === cast) "Playing on a Cast device" else "Playing on this phone")
+        try {
+            client?.unregisterCallback(remoteCallback)
+            client = rc
+            if (!mirroring) savedVolume = player.volume
+            mirroring = true
+            player.volume = 0f
+            rc.registerCallback(remoteCallback)
+            Logs.i("cast", "Mirroring the phone player to the Cast device")
+            if (player.currentMediaItem != null) loadOnCast(player.currentPosition, player.playWhenReady)
+        } catch (e: Exception) {
+            Logs.e("cast", "Could not start mirroring: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    private fun stopMirroring() {
+        try {
+            client?.unregisterCallback(remoteCallback)
+        } catch (_: Exception) {
+        }
+        client = null
+        if (mirroring) {
+            exo?.volume = savedVolume
+            mirroring = false
+            Logs.i("cast", "Mirroring stopped, playing on this phone")
+        }
+        castIds.clear()
+        remoteContentId = null
+    }
+
+    private fun loadOnCast(positionMs: Long, play: Boolean) {
+        val c = client ?: return
+        val p = exo ?: return
+        val cur = p.currentMediaItem ?: return
+        try {
+            if (castUrl(cur.mediaId) == null) {
+                Logs.w("cast", "Cannot cast: not signed in")
+                return
+            }
+            val prev = p.previousMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { p.getMediaItemAt(it) }
+            val next = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { p.getMediaItemAt(it) }
+            val seq = listOfNotNull(prev, cur, next)
+            val startIndex = if (prev != null) 1 else 0
+            val items = seq.mapIndexedNotNull { i, m -> queueItem(m, if (i == startIndex) play else true) }
+            if (items.size != seq.size) return
+            lastLocalCmd = System.currentTimeMillis()
+            lastQueueLoad = System.currentTimeMillis()
+            castIds.clear()
+            castIds.addAll(seq.map { it.mediaId })
+            remoteContentId = cur.mediaId
+            Logs.i("cast", "Loading a Cast queue of ${items.size} (start=$startIndex, play=$play)")
+            c.queueLoad(items.toTypedArray(), startIndex, MediaStatus.REPEAT_MODE_REPEAT_OFF, positionMs, null)
+        } catch (e: Exception) {
+            Logs.e("cast", "Could not load on the Cast device: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    private fun followRemoteSkip(contentId: String) {
+        val p = exo ?: return
+        var target = -1
+        for (i in 0 until p.mediaItemCount) {
+            if (p.getMediaItemAt(i).mediaId == contentId) {
+                target = i
+                break
+            }
+        }
+        if (target < 0 || target == p.currentMediaItemIndex) return
+        Logs.i("cast", "Cast screen changed track, following it")
+        if (target == p.nextMediaItemIndex) p.seekToNextMediaItem()
+        else if (target == p.previousMediaItemIndex) p.seekToPreviousMediaItem()
+        else p.seekTo(target, 0L)
+    }
+
+    private fun extendCastQueue() {
+        val p = exo ?: return
+        val c = client ?: return
+        try {
+            val ni = p.nextMediaItemIndex
+            if (ni == C.INDEX_UNSET) return
+            val next = p.getMediaItemAt(ni)
+            if (castIds.contains(next.mediaId)) return
+            val qi = queueItem(next, true) ?: return
+            castIds.add(next.mediaId)
+            c.queueInsertItems(arrayOf(qi), MediaQueueItem.INVALID_ITEM_ID, null)
+        } catch (e: Exception) {
+            Logs.w("cast", "Could not extend the Cast queue: ${e.message}")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -379,13 +494,15 @@ class PlaybackService : MediaSessionService() {
         MuseioWidget.render(ctx)
         scope.cancel()
         Output.detach()
-        cast?.setSessionAvailabilityListener(null)
+        try {
+            castCtx?.sessionManager?.removeSessionManagerListener(sessionListener, CastSession::class.java)
+        } catch (_: Exception) {
+        }
+        stopMirroring()
         session?.release()
         session = null
         exo?.release()
-        cast?.release()
         exo = null
-        cast = null
         super.onDestroy()
     }
 
@@ -393,6 +510,5 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_PLAY_PAUSE = "app.museio.widget.PLAY_PAUSE"
         const val ACTION_NEXT = "app.museio.widget.NEXT"
         const val ACTION_PREV = "app.museio.widget.PREV"
-        private const val CAST_WINDOW = 200
     }
 }
