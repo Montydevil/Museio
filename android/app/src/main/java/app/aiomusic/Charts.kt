@@ -50,7 +50,7 @@ object Charts {
     private fun htmlText(s: String): String =
         Html.fromHtml(htmlTags.replace(s, " "), Html.FROM_HTML_MODE_LEGACY).toString().replace(spaces, " ").trim()
 
-    private fun deezerGlobal(): List<ChartEntry> {
+    fun deezerGlobal(): List<ChartEntry> {
         val a = getJson("https://api.deezer.com/chart/0/tracks?limit=100").getJSONArray("data")
         return (0 until a.length()).map {
             val o = a.getJSONObject(it)
@@ -58,7 +58,7 @@ object Charts {
         }
     }
 
-    private fun billboardGlobal(): List<ChartEntry> {
+    fun billboardGlobal(): List<ChartEntry> {
         val html = getHtml("https://www.billboard.com/charts/billboard-global-200/")
         return html.split("o-chart-results-list-row-container").drop(1).mapNotNull { chunk ->
             val t = billboardTitle.find(chunk)?.groupValues?.get(1)?.let { htmlText(it) }.orEmpty()
