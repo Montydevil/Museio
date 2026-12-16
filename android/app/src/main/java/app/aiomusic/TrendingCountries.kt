@@ -82,5 +82,7 @@ fun TrendingCountries(vm: MainVM) {
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
+        ChartExportRow(vm)
     }
 }
