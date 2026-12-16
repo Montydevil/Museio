@@ -1,0 +1,63 @@
+name: Apply chart match patch
+
+on:
+  push:
+    branches: [debug]
+    paths: ['.github/workflows/apply-chart-match.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: debug
+      - name: Patch Charts.kt
+        run: |
+          python3 - <<'PY'
+          p = 'android/app/src/main/java/app/aiomusic/Charts.kt'
+          t = open(p, encoding='utf-8').read()
+          if 'suspend fun matchOne' in t:
+              print('already patched')
+          else:
+              i = t.index('    suspend fun matchLibrary')
+              new = '''    private suspend fun search(j: Jelly, e: ChartEntry, term: String, limit: Int): TrackLite? = try {
+              j.tracksQuery("SearchTerm=" + enc(term) + "&Limit=" + limit).firstOrNull { same(e, it) }
+          } catch (x: CancellationException) {
+              throw x
+          } catch (x: Exception) {
+              null
+          }
+
+          suspend fun matchOne(j: Jelly, e: ChartEntry): TrackLite? {
+              val title = cleanTitle(e.title)
+              val artist = e.artist.split(",", "&", ";", "/").firstOrNull().orEmpty().trim()
+              if (artist.isNotBlank()) {
+                  val hit = search(j, e, title + " " + artist, 25)
+                  if (hit != null) return hit
+              }
+              return search(j, e, title, 50)
+          }
+
+          suspend fun matchLibrary(j: Jelly, entries: List<ChartEntry>): List<TrackLite> = coroutineScope {
+              val sem = Semaphore(6)
+              entries.take(100).map { e ->
+                  async { sem.withPermit { matchOne(j, e) } }
+              }.awaitAll().filterNotNull().distinctBy { it.id }
+          }
+          }
+          '''
+              new = '\n'.join(l[10:] if l.startswith(' ' * 10) else l for l in new.split('\n'))
+              open(p, 'w', encoding='utf-8').write(t[:i] + new)
+          PY
+      - name: Commit and remove this workflow
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git rm -f .github/workflows/apply-chart-match.yml
+          git add -A
+          git commit -m 'Charts: match by title+artist before title-only'
+          git push origin HEAD:debug
