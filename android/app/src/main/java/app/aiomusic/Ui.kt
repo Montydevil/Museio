@@ -841,6 +841,7 @@ private fun mix(id: String, name: String, tracks: List<TrackLite>): PlaylistFull
     PlaylistFull(PlaylistLite(id, name, tracks.firstOrNull()?.cover.orEmpty(), tracks.size), tracks)
 
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 fun HomeScreen(vm: MainVM) {
     val scope = rememberCoroutineScope()
     val jelly = rememberJelly(vm)
@@ -885,10 +886,23 @@ fun HomeScreen(vm: MainVM) {
             }
         }
     }
+    var refreshing by remember { mutableStateOf(false) }
     val homeState = androidx.compose.foundation.lazy.rememberLazyListState()
     Column(Modifier.fillMaxSize()) {
     HomeHeader(homeState, vm.store.server, vm = vm)
-    ScrollbarLazyColumn(Modifier.weight(1f).fillMaxWidth(), state = homeState, contentPadding = PaddingValues(bottom = 16.dp)) {
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            vm.loadRows(true)
+            scope.launch {
+                delay(1500)
+                refreshing = false
+            }
+        },
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+    ) {
+    ScrollbarLazyColumn(Modifier.fillMaxSize(), state = homeState, contentPadding = PaddingValues(bottom = 16.dp)) {
         if (vm.offline) {
             item { Text("Offline mode. Showing downloads only.", color = acc, modifier = Modifier.padding(horizontal = 16.dp)) }
         }
@@ -952,6 +966,7 @@ fun HomeScreen(vm: MainVM) {
                 items(list) { AlbumCard(it) { vm.openAlbum(it) } }
             }
         }
+    }
     }
     }
 }
