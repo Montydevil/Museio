@@ -160,6 +160,18 @@ object ArtistApi {
         }
     }
 
+    suspend fun favoriteArtists(vm: MainVM): List<ArtistLite> {
+        if (vm.offline) return emptyList()
+        val items = getItems(
+            vm,
+            "/Artists?userId=${vm.store.userId}&Filters=IsFavorite&IsFavorite=true&SortBy=SortName&SortOrder=Ascending&ImageTypeLimit=1&EnableImageTypes=Primary",
+        )
+        return items.mapNotNull { o ->
+            val id = o.optString("Id")
+            if (id.isBlank()) null else ArtistLite(id, o.optString("Name"), img(vm, id))
+        }
+    }
+
     private fun localTop(vm: MainVM, limit: Int = 12): List<ArtistLite> {
         val heard = Taste.load(vm.getApplication<Application>()).values
         val tracks = SearchEngine.localTracks(vm)

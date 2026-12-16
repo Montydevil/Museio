@@ -868,13 +868,13 @@ fun HomeScreen(vm: MainVM) {
         for (t in vm.trendByCountry) add(mix("mix:local:" + t.code, "Trending - ${Charts.countryName(t.code)}", t.tracks))
     }
     var top by remember { mutableStateOf(if (TopCache.offline == vm.offline) TopCache.list else emptyList()) }
-    LaunchedEffect(vm.offline, vm.nowId) {
-        val fresh = TopCache.offline == vm.offline && System.currentTimeMillis() - TopCache.at < 120_000L
+    LaunchedEffect(vm.offline) {
+        val fresh = false
         if (fresh) {
             top = TopCache.list
         } else {
             try {
-                val l = ArtistApi.topArtists(vm)
+                val l = ArtistApi.favoriteArtists(vm)
                 TopCache.list = l
                 TopCache.at = System.currentTimeMillis()
                 TopCache.offline = vm.offline
@@ -938,7 +938,7 @@ fun HomeScreen(vm: MainVM) {
         if (top.isNotEmpty()) {
             item {
                 Column(Modifier.fillMaxWidth()) {
-                    SectionHeader("Top Artists", "See all") { SeeAllNav.kind = "artists" }
+                    SectionHeader("Favourite Artists", "See all") { SeeAllNav.kind = "artists" }
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         items(top) { a -> ArtistCard(a) { openArtistPage(scope, vm, jelly, a) } }
                     }
