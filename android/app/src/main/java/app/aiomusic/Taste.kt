@@ -31,6 +31,10 @@ object LocalPrefs {
     }
 
     fun saveChart(ctx: Context, key: String, entries: List<ChartEntry>) {
+        if (entries.isEmpty()) {
+            Logs.w("charts", "Chart $key came back empty, not saving it")
+            return
+        }
         val arr = JSONArray()
         entries.forEach { arr.put(JSONObject().put("t", it.title).put("a", it.artist)) }
         val o = JSONObject().put("at", System.currentTimeMillis()).put("items", arr)

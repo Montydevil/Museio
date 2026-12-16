@@ -532,7 +532,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
 
     fun loadRows(force: Boolean) {
         loadRecommended(force)
-        loadTrending()
+        loadTrending(force)
         loadPlaylists()
     }
 
@@ -570,16 +570,16 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadTrending() {
+    fun loadTrending(force: Boolean = false) {
         viewModelScope.launch {
             trendLoading = true
             try {
-                val g = trend("global")
+                val g = trend("global", force)
                 trendGlobal = g.first
                 trendGlobalMsg = g.second
                 val out = mutableListOf<CountryTrend>()
                 for (code in countries) {
-                    val c = trend("c_" + code.lowercase())
+                    val c = trend("c_" + code.lowercase(), force)
                     out.add(CountryTrend(code, c.first, c.second))
                 }
                 trendByCountry = out
@@ -591,13 +591,13 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun trend(key: String): Pair<List<TrackLite>, String> {
+    private suspend fun trend(key: String, force: Boolean = false): Pair<List<TrackLite>, String> {
         val ctx = getApplication<Application>()
         val day = today()
         try {
             var saved = LocalPrefs.chart(ctx, key)
             val old = saved
-            val stale = old == null || System.currentTimeMillis() - old.at > 20 * 3_600_000L
+            val stale = force || old == null || old.entries.isEmpty() || System.currentTimeMillis() - old.at > 20 * 3_600_000L
             if (!offline && stale) {
                 val fresh = if (key == "global") Charts.global() else Charts.country(key.removePrefix("c_"))
                 LocalPrefs.saveChart(ctx, key, fresh)
@@ -612,12 +612,13 @@ class MainVM(app: Application) : AndroidViewModel(app) {
                 Charts.matchLocal(entries, localTracks())
             } else {
                 val j = jelly ?: return Pair(emptyList(), "")
-                val ids = LocalPrefs.ids(ctx, "m_$key", day)
-                if (ids != null) {
+                val ids = if (force) null else LocalPrefs.ids(ctx, "m_$key", day)
+                if (!ids.isNullOrEmpty()) {
                     Recommender.byIds(j, ids)
                 } else {
                     val m = Charts.matchLibrary(j, entries)
-                    LocalPrefs.saveIds(ctx, "m_$key", day, m.map { it.id })
+                    Logs.i("charts", "Chart $key matched ${m.size} of ${entries.size} entries")
+                    if (m.isNotEmpty()) LocalPrefs.saveIds(ctx, "m_$key", day, m.map { it.id })
                     m
                 }
             }
