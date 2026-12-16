@@ -3,38 +3,52 @@ package app.aiomusic
 import android.content.Context
 import android.net.Uri
 import android.util.Xml
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -106,7 +120,7 @@ object PodcastStore {
         }
     }
 
-    private fun save(ctx: Context) {
+    fun persist(ctx: Context) {
         val arr = JSONArray()
         for (p in subs) {
             arr.put(JSONObject().put("feed", p.feed).put("title", p.title).put("author", p.author).put("art", p.art))
@@ -119,12 +133,12 @@ object PodcastStore {
     fun add(ctx: Context, p: Podcast) {
         if (isSub(p.feed)) return
         subs.add(p)
-        save(ctx)
+        persist(ctx)
     }
 
     fun remove(ctx: Context, feed: String) {
         subs.removeAll { it.feed == feed }
-        save(ctx)
+        persist(ctx)
     }
 }
 
@@ -235,19 +249,159 @@ private fun Cover(url: String, size: Dp) {
 }
 
 @Composable
-fun PodcastsRow() {
+fun PodcastSearchRow(p: Podcast, fromSearch: Boolean = false) {
     val ctx = LocalContext.current
     remember { PodcastStore.load(ctx) }
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(PodcastStore.subs.toList(), key = { it.feed }) { p ->
-            Column(Modifier.width(140.dp).clickable { PodcastNav.open(p, false) }) {
-                Cover(p.art, 140.dp)
-                Spacer(Modifier.height(6.dp))
-                Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text(p.author, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var menu by remember { mutableStateOf(false) }
+    val onHome = PodcastStore.isSub(p.feed)
+    Row(
+        Modifier.fillMaxWidth().clickable { PodcastNav.open(p, fromSearch) }.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Cover(p.art, 56.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(p.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+            Text(p.author, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box {
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Filled.MoreVert, "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text(if (onHome) "Remove from home" else "Add to home") },
+                    onClick = {
+                        menu = false
+                        if (onHome) PodcastStore.remove(ctx, p.feed) else PodcastStore.add(ctx, p)
+                    },
+                )
             }
         }
-        item {
+    }
+}
+
+@Composable
+fun PodcastsRow() {
+    val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    remember { PodcastStore.load(ctx) }
+    val state = rememberLazyListState()
+    val order = PodcastStore.subs
+    var dragId by remember { mutableStateOf<String?>(null) }
+    var active by remember { mutableStateOf(false) }
+    var dragDx by remember { mutableFloatStateOf(0f) }
+    var settle by remember { mutableStateOf<Job?>(null) }
+
+    fun checkSwap() {
+        val id = dragId ?: return
+        val info = state.layoutInfo.visibleItemsInfo
+        val cur = info.firstOrNull { it.key == id } ?: return
+        val center = cur.offset + dragDx + cur.size / 2f
+        val target = info.firstOrNull {
+            it.key != id && center >= it.offset && center <= it.offset + it.size
+        } ?: return
+        val from = order.indexOfFirst { it.feed == id }
+        val to = order.indexOfFirst { it.feed == target.key }
+        if (from < 0 || to < 0 || from == to) return
+        order.add(to, order.removeAt(from))
+        dragDx += (cur.offset - target.offset).toFloat()
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
+    fun finish() {
+        if (dragId == null) return
+        active = false
+        PodcastStore.persist(ctx)
+        settle = scope.launch {
+            animate(
+                initialValue = dragDx,
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
+            ) { v, _ -> dragDx = v }
+            dragId = null
+        }
+    }
+
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        val maxStep = 22f
+        while (isActive && active) {
+            withFrameNanos { }
+            val id = dragId ?: continue
+            val info = state.layoutInfo
+            val cur = info.visibleItemsInfo.firstOrNull { it.key == id } ?: continue
+            val zone = cur.size * 0.35f
+            val left = cur.offset + dragDx - info.viewportStartOffset
+            val right = info.viewportEndOffset - (cur.offset + dragDx + cur.size)
+            val step = when {
+                left < zone -> -maxStep * ((zone - left) / zone).coerceIn(0f, 1f)
+                right < zone -> maxStep * ((zone - right) / zone).coerceIn(0f, 1f)
+                else -> 0f
+            }
+            if (step != 0f) {
+                val used = state.scrollBy(step)
+                dragDx += used
+                checkSwap()
+            }
+        }
+    }
+
+    LazyRow(
+        state = state,
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(order.toList(), key = { it.feed }) { p ->
+            val dragging = dragId == p.feed
+            val scale by animateFloatAsState(
+                targetValue = if (dragging && active) 1.06f else 1f,
+                animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
+                label = "podDragScale",
+            )
+            val place = if (dragging) Modifier else Modifier.animateItem(
+                fadeInSpec = null,
+                fadeOutSpec = null,
+                placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+            )
+            Box(
+                Modifier
+                    .then(place)
+                    .zIndex(if (dragging) 1f else 0f)
+                    .graphicsLayer {
+                        translationX = if (dragging) dragDx else 0f
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .pointerInput(p.feed) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                settle?.cancel()
+                                dragId = p.feed
+                                dragDx = 0f
+                                active = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            },
+                            onDragEnd = { finish() },
+                            onDragCancel = { finish() },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                dragDx += amount.x
+                                checkSwap()
+                            },
+                        )
+                    },
+            ) {
+                Column(Modifier.width(140.dp).clickable { if (dragId == null) PodcastNav.open(p, false) }) {
+                    Cover(p.art, 140.dp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(p.author, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        item(key = "find") {
             Box(
                 Modifier.size(140.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { PodcastNav.showSearch() },
                 contentAlignment = Alignment.Center,
@@ -314,23 +468,7 @@ private fun PodcastSearch() {
             Text("Your podcasts", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp))
         }
         LazyColumn(Modifier.fillMaxSize()) {
-            items(shown, key = { it.feed }) { p ->
-                val subbed = PodcastStore.isSub(p.feed)
-                Row(
-                    Modifier.fillMaxWidth().clickable { PodcastNav.open(p, true) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Cover(p.art, 56.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(p.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                        Text(p.author, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { if (subbed) PodcastStore.remove(ctx, p.feed) else PodcastStore.add(ctx, p) }) {
-                        Icon(if (subbed) Icons.Filled.Check else Icons.Filled.Add, if (subbed) "Unsubscribe" else "Subscribe", tint = acc)
-                    }
-                }
-            }
+            items(shown, key = { it.feed }) { p -> PodcastSearchRow(p, true) }
         }
     }
 }
@@ -367,12 +505,12 @@ private fun PodcastShow(vm: MainVM, p: Podcast) {
                 Text(p.author, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 if (subbed) {
-                    OutlinedButton(onClick = { PodcastStore.remove(ctx, p.feed) }) { Text("Subscribed") }
+                    OutlinedButton(onClick = { PodcastStore.remove(ctx, p.feed) }) { Text("On Home") }
                 } else {
                     Button(
                         onClick = { PodcastStore.add(ctx, p) },
                         colors = ButtonDefaults.buttonColors(containerColor = acc, contentColor = MaterialTheme.colorScheme.onPrimary),
-                    ) { Text("Subscribe") }
+                    ) { Text("Add to home") }
                 }
             }
         }
