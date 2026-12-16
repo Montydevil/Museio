@@ -85,6 +85,7 @@ data class WidgetSnapshot(
     val art: ResolvedArt,
     val recents: List<RecentTile>,
     val queued: Boolean = false,
+    val pod: Boolean = false,
 ) {
     val hasTrack: Boolean get() = title.isNotEmpty()
 }
@@ -104,6 +105,7 @@ object MuseioWidgetStore {
                 RecentTile(r.id, r.title, if (f.exists()) BitmapFactory.decodeFile(f.path) else null)
             }
             val queued = app.getSharedPreferences("museio_widget", Context.MODE_PRIVATE).getBoolean("queued", false)
+            val pod = app.getSharedPreferences("museio_widget", Context.MODE_PRIVATE).getBoolean("pod", false)
             WidgetSnapshot(
                 WidgetData.title(app),
                 WidgetData.artist(app),
@@ -111,6 +113,7 @@ object MuseioWidgetStore {
                 art,
                 recents,
                 queued,
+                pod,
             )
         }
         _state.value = snapshot
@@ -258,7 +261,7 @@ private fun WWidgetContent(context: Context, s: WidgetSnapshot) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             WPlayButton(context, s, fgInt, bgInt, W_PLAY_SIZE)
                             Spacer(modifier = GlanceModifier.width(4.dp))
-                            WControlIcon(R.drawable.ic_widget_next, fgInt, wControl(context, PlaybackService.ACTION_NEXT), W_SKIP_SIZE)
+                            WNextControl(context, s, fgInt, W_SKIP_SIZE)
                         }
                     }
                 }
@@ -335,11 +338,11 @@ private fun WCompactPlayer(
             )
         }
         Spacer(modifier = GlanceModifier.width(6.dp))
-        WControlIcon(R.drawable.ic_widget_previous, fgInt, wControl(context, PlaybackService.ACTION_PREV), W_SKIP_SIZE)
+        WPrevControl(context, s, fgInt, W_SKIP_SIZE)
         Spacer(modifier = GlanceModifier.width(4.dp))
         WPlayButton(context, s, fgInt, bgInt, W_PLAY_SIZE)
         Spacer(modifier = GlanceModifier.width(4.dp))
-        WControlIcon(R.drawable.ic_widget_next, fgInt, wControl(context, PlaybackService.ACTION_NEXT), W_SKIP_SIZE)
+        WNextControl(context, s, fgInt, W_SKIP_SIZE)
         Spacer(modifier = GlanceModifier.width(30.dp))
     }
 }
@@ -380,11 +383,11 @@ private fun WWidePlayer(
             }
             Spacer(modifier = GlanceModifier.defaultWeight())
             Row(verticalAlignment = Alignment.CenterVertically) {
-                WControlIcon(R.drawable.ic_widget_previous, fgInt, wControl(context, PlaybackService.ACTION_PREV), skipSize)
+                WPrevControl(context, s, fgInt, skipSize)
                 Spacer(modifier = GlanceModifier.width(10.dp))
                 WPlayButton(context, s, fgInt, bgInt, playSize)
                 Spacer(modifier = GlanceModifier.width(10.dp))
-                WControlIcon(R.drawable.ic_widget_next, fgInt, wControl(context, PlaybackService.ACTION_NEXT), skipSize)
+                WNextControl(context, s, fgInt, skipSize)
             }
         }
     }
@@ -525,6 +528,34 @@ private fun WControlIcon(resId: Int, tint: Int, action: Action, size: Dp) {
             contentDescription = null,
             colorFilter = ColorFilter.tint(ColorProvider(Color(tint))),
             modifier = GlanceModifier.size(size * 0.8f),
+        )
+    }
+}
+
+@Composable
+private fun WPrevControl(context: Context, s: WidgetSnapshot, fgInt: Int, size: Dp) {
+    if (s.pod) {
+        WSeekButton("-10", fgInt, wControl(context, PlaybackService.ACTION_BACK10), size)
+    } else {
+        WControlIcon(R.drawable.ic_widget_previous, fgInt, wControl(context, PlaybackService.ACTION_PREV), size)
+    }
+}
+
+@Composable
+private fun WNextControl(context: Context, s: WidgetSnapshot, fgInt: Int, size: Dp) {
+    if (s.pod) {
+        WSeekButton("+10", fgInt, wControl(context, PlaybackService.ACTION_FWD10), size)
+    } else {
+        WControlIcon(R.drawable.ic_widget_next, fgInt, wControl(context, PlaybackService.ACTION_NEXT), size)
+    }
+}
+
+@Composable
+private fun WSeekButton(label: String, tint: Int, action: Action, size: Dp) {
+    Box(modifier = GlanceModifier.size(size).clickable(action), contentAlignment = Alignment.Center) {
+        Text(
+            text = label,
+            style = TextStyle(color = ColorProvider(Color(tint)), fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
         )
     }
 }

@@ -438,6 +438,12 @@ class PlaybackService : MediaSessionService() {
             }
             ACTION_NEXT -> p?.seekToNextMediaItem()
             ACTION_PREV -> p?.seekToPreviousMediaItem()
+            ACTION_BACK10 -> p?.let { it.seekTo((it.currentPosition - 10_000L).coerceAtLeast(0L)) }
+            ACTION_FWD10 -> p?.let {
+                val d = it.duration
+                val t = it.currentPosition + 10_000L
+                it.seekTo(if (d != C.TIME_UNSET) t.coerceAtMost(d) else t)
+            }
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -460,6 +466,8 @@ class PlaybackService : MediaSessionService() {
         val queued = p.mediaItemCount > 0
         val ctx = applicationContext
         setQueued(ctx, queued)
+        ctx.getSharedPreferences("museio_widget", Context.MODE_PRIVATE).edit()
+            .putBoolean("pod", p.currentMediaItem?.mediaId.orEmpty().startsWith("pod:")).apply()
         if (title.isEmpty() && art.isEmpty()) {
             scope.launch {
                 WidgetData.saveNow(ctx, WidgetData.title(ctx), WidgetData.artist(ctx), false, WidgetData.color(ctx))
@@ -521,5 +529,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_PLAY_PAUSE = "app.museio.widget.PLAY_PAUSE"
         const val ACTION_NEXT = "app.museio.widget.NEXT"
         const val ACTION_PREV = "app.museio.widget.PREV"
+        const val ACTION_BACK10 = "app.museio.widget.BACK10"
+        const val ACTION_FWD10 = "app.museio.widget.FWD10"
     }
 }

@@ -362,7 +362,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                             Text(fmt(vm.duration), fontSize = 12.sp, color = White70)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                            GlowToggle(Icons.Filled.Shuffle, "Shuffle", vm.shuffleOn, glow) { vm.toggleShuffle() }
+                            if (!isPod) GlowToggle(Icons.Filled.Shuffle, "Shuffle", vm.shuffleOn, glow) { vm.toggleShuffle() }
                             if (isPod) {
                                 SkipButton(Icons.Filled.Replay10, "Back 10 seconds", -1, 56.dp, 38.dp, Color.White) { vm.skipBy(-10_000L) }
                             } else {
@@ -374,7 +374,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                             } else {
                                 SkipButton(Icons.Filled.SkipNext, "Next", 1, 56.dp, 38.dp, Color.White) { vm.next() }
                             }
-                            GlowToggle(
+                            if (!isPod) GlowToggle(
                                 if (vm.repeatState == MediaPlayer.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
                                 "Repeat",
                                 vm.repeatState != MediaPlayer.REPEAT_MODE_OFF,
@@ -474,8 +474,13 @@ fun MiniPlayer(vm: MainVM) {
                     Text(vm.nowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                     Text(vm.nowArtist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = White70)
                 }
+                if (vm.nowId.startsWith("pod:")) SkipButton(Icons.Filled.Replay10, "Back 10 seconds", -1, 44.dp, 28.dp, Color.White) { vm.skipBy(-10_000L) }
                 PlayPauseButton(vm.isPlaying, 44.dp, Color.White) { vm.toggle() }
-                SkipButton(Icons.Filled.SkipNext, "Next", 1, 44.dp, 28.dp, Color.White) { vm.next() }
+                if (vm.nowId.startsWith("pod:")) {
+                    SkipButton(Icons.Filled.Forward10, "Forward 10 seconds", 1, 44.dp, 28.dp, Color.White) { vm.skipBy(10_000L) }
+                } else {
+                    SkipButton(Icons.Filled.SkipNext, "Next", 1, 44.dp, 28.dp, Color.White) { vm.next() }
+                }
             }
         }
     }

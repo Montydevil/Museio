@@ -119,6 +119,8 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             this@MainVM.isPlaying = isPlaying
             Logs.v("player", if (isPlaying) "Playing" else "Paused or stopped")
+            savePod()
+            podTimer(isPlaying)
         }
 
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
@@ -126,12 +128,17 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            resumePod(mediaItem, reason)
             sync()
             Logs.v("player", "Track changed (reason $reason): $nowTitle")
         }
 
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             nowQuality = qualityOf(tracks)
+        }
+
+        override fun onPlaybackStateChanged(state: Int) {
+            if (state == Player.STATE_ENDED) savePod()
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -205,6 +212,10 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         shuffleOn = c.shuffleModeEnabled
         repeatState = c.repeatMode
         if (!nowId.startsWith("pod:") && c.playbackParameters.speed != 1f) c.setPlaybackSpeed(1f)
+        if (nowId.startsWith("pod:")) {
+            if (c.repeatMode != Player.REPEAT_MODE_OFF) c.repeatMode = Player.REPEAT_MODE_OFF
+            if (c.shuffleModeEnabled) c.shuffleModeEnabled = false
+        }
         speed = c.playbackParameters.speed
         if (nowId != favFor) {
             favFor = nowId
@@ -213,6 +224,44 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun livePosition(): Long = controller?.currentPosition ?: position
+
+    private var podJob: Job? = null
+
+    private fun podTimer(on: Boolean) {
+        podJob?.cancel()
+        podJob = if (on) viewModelScope.launch {
+            while (true) {
+                delay(5000)
+                savePod()
+            }
+        } else null
+    }
+
+    private fun savePod() {
+        val c = controller ?: return
+        val id = c.currentMediaItem?.mediaId.orEmpty()
+        if (!id.startsWith("pod:")) return
+        val d = c.duration
+        if (d == C.TIME_UNSET || d <= 0L) return
+        val p = c.currentPosition
+        val ctx = getApplication<Application>()
+        PodcastStore.load(ctx)
+        if (c.playbackState == Player.STATE_ENDED || p >= d - 2000L) {
+            PodcastStore.markPlayed(ctx, id)
+        } else if (p >= 3000L) {
+            PodcastStore.saveProgress(ctx, id, p, d)
+        }
+    }
+
+    private fun resumePod(item: MediaItem?, reason: Int) {
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) return
+        val id = item?.mediaId.orEmpty()
+        if (!id.startsWith("pod:")) return
+        val ctx = getApplication<Application>()
+        PodcastStore.load(ctx)
+        val saved = PodcastStore.progress[id]?.first ?: return
+        controller?.seekTo(saved)
+    }
 
     fun tick() {
         val c = controller ?: return

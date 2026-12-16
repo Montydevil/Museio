@@ -112,6 +112,7 @@ object PodcastStore {
     fun load(ctx: Context) {
         if (loaded) return
         loaded = true
+        loadProgress(ctx)
         try {
             val arr = JSONArray(prefs(ctx).getString("subs", "[]"))
             for (i in 0 until arr.length()) {
@@ -137,12 +138,40 @@ object PodcastStore {
         prefs(ctx).edit().putString("subs", arr.toString()).apply()
     }
 
+    val progress = mutableStateMapOf<String, Pair<Long, Long>>()
+
+    private fun loadProgress(ctx: Context) {
+        try {
+            val o = JSONObject(prefs(ctx).getString("progress", "{}"))
+            for (k in o.keys()) {
+                val a = o.getJSONArray(k)
+                progress[k] = Pair(a.getLong(0), a.getLong(1))
+            }
+        } catch (e: Exception) {
+            Logs.w("podcasts", "Could not read episode progress: ${e.message}")
+        }
+    }
+
+    private fun writeProgress(ctx: Context) {
+        val o = JSONObject()
+        for ((k, v) in progress) o.put(k, JSONArray().put(v.first).put(v.second))
+        prefs(ctx).edit().putString("progress", o.toString()).apply()
+    }
+
+    fun saveProgress(ctx: Context, id: String, pos: Long, dur: Long) {
+        progress[id] = Pair(pos, dur)
+        writeProgress(ctx)
+    }
+
     fun isSub(feed: String): Boolean = subs.any { it.feed == feed }
 
     fun isPlayed(id: String): Boolean = played[id] == true
 
     fun markPlayed(ctx: Context, id: String) {
-        if (played[id] == true) return
+        if (played[id] == true) {
+            if (progress.remove(id) != null) writeProgress(ctx)
+            return
+        }
         played[id] = true
         prefs(ctx).edit().putString("played", JSONArray(played.keys.toList()).toString()).apply()
     }
@@ -564,7 +593,6 @@ private fun PodcastShow(vm: MainVM, p: Podcast) {
                         if (e.art.isNotBlank()) md.setArtworkUri(Uri.parse(e.art))
                         val item = MediaItem.Builder().setMediaId(e.id).setUri(e.audio).setMediaMetadata(md.build()).build()
                         vm.playMediaItems(listOf(item), 0)
-                        PodcastStore.markPlayed(ctx, e.id)
                     }.padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -589,6 +617,14 @@ private fun PodcastShow(vm: MainVM, p: Podcast) {
                         Text(
                             listOf(e.date, fmt(e.ms)).filter { it.isNotBlank() }.joinToString("  -  "),
                             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    val prog = PodcastStore.progress[e.id]
+                    if (prog != null && prog.second > 0L) {
+                        LinearProgressIndicator(
+                            progress = { (prog.first.toFloat() / prog.second).coerceIn(0f, 1f) },
+                            color = acc,
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp),
                         )
                     }
                     if (e.desc.isNotBlank()) {
