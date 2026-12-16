@@ -284,7 +284,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         ) {
                             AsyncImage(
                                 model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(artShape).background(PH).carved(artShape),
+                                modifier = Modifier.fillMaxSize().clip(artShape).clickable { showLyrics = true }.background(PH).carved(artShape),
                             )
                         }
                         if (vm.nowQuality.isNotEmpty()) {
@@ -366,10 +366,9 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         Spacer(Modifier.height(14.dp))
                     } else {
                     CarvedLine(Modifier.padding(top = 6.dp))
-                    Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        PlayerAction(Icons.Filled.Cast, "Output", showOutput, glow, Modifier.weight(1f)) { showOutput = true }
-                        PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.weight(1f)) { vm.showQueue = true }
-                        PlayerAction(Icons.Filled.MusicNote, "Lyrics", showLyrics, glow, Modifier.weight(1f)) { showLyrics = !showLyrics }
+                    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        PlayerAction(Icons.Filled.Cast, "Output", showOutput, glow, Modifier.width(88.dp)) { showOutput = true }
+                        PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.width(88.dp)) { vm.showQueue = true }
                     }
                     }
                 }
