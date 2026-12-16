@@ -149,7 +149,7 @@ object Charts {
 
     suspend fun matchLibrary(j: Jelly, entries: List<ChartEntry>): List<TrackLite> = coroutineScope {
         val sem = Semaphore(6)
-        entries.take(60).map { e ->
+        entries.take(100).map { e ->
             async {
                 sem.withPermit {
                     try {
