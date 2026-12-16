@@ -170,6 +170,7 @@ fun DownloadDialog(vm: MainVM, title: String, load: suspend () -> DownloadPlan, 
                                 vm.status = e.message ?: "Download failed"
                             }
                         }
+                        onClose()
                     }
                 },
                 enabled = canStart,
