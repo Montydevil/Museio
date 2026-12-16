@@ -1,0 +1,70 @@
+592-    }
+593-
+594:    private suspend fun trend(key: String): Pair<List<TrackLite>, String> {
+595-        val ctx = getApplication<Application>()
+596-        val day = today()
+597-        try {
+598-            var saved = LocalPrefs.chart(ctx, key)
+599-            val old = saved
+600-            val stale = old == null || System.currentTimeMillis() - old.at > 20 * 3_600_000L
+601-            if (!offline && stale) {
+602-                val fresh = if (key == "global") Charts.global() else Charts.country(key.removePrefix("c_"))
+603-                LocalPrefs.saveChart(ctx, key, fresh)
+604-                LocalPrefs.clearIds(ctx, "m_$key")
+605-                saved = LocalPrefs.chart(ctx, key)
+606-            }
+607-            val entries = saved?.entries
+608-            if (entries.isNullOrEmpty()) {
+609-                return Pair(emptyList(), if (offline) "Connect once to load this chart" else "No chart available")
+610-            }
+611-            val tracks: List<TrackLite> = if (offline) {
+612-                Charts.matchLocal(entries, localTracks())
+613-            } else {
+614-                val j = jelly ?: return Pair(emptyList(), "")
+615-                val ids = LocalPrefs.ids(ctx, "m_$key", day)
+616-                if (ids != null) {
+617-                    Recommender.byIds(j, ids)
+618-                } else {
+619-                    val m = Charts.matchLibrary(j, entries)
+620-                    LocalPrefs.saveIds(ctx, "m_$key", day, m.map { it.id })
+621-                    m
+622-                }
+623-            }
+624-            return Pair(tracks, if (tracks.isEmpty()) "None of this chart is in your library" else "")
+625-        } catch (e: CancellationException) {
+626-            throw e
+627-        } catch (e: Exception) {
+628-            Logs.w("charts", "Chart failed: ${e.message}")
+629-            return Pair(emptyList(), if (e is HttpError && e.code == 404) "No chart available" else "Chart unavailable")
+630-        }
+631-    }
+632-
+633-    fun loadPlaylists() {
+634-        if (offline) {
+635-            playlists = emptyList()
+636-            return
+637-        }
+638-        val j = jelly ?: return
+639-        if (playlists.isEmpty()) j.cachedPlaylists()?.let { playlists = it }
+640-        viewModelScope.launch {
+641-            try {
+642-                playlists = j.playlists()
+643-                Logs.i("browse", "Playlists loaded: ${playlists.size}")
+644-            } catch (e: CancellationException) {
+645-                throw e
+646-            } catch (e: Exception) {
+647-                Logs.w("browse", "Could not load playlists: ${e.message}")
+648-            }
+649-        }
+=====MSG
+android/app/src/main/java/app/aiomusic/MainVM.kt:82:    var trendGlobalMsg by mutableStateOf("")
+android/app/src/main/java/app/aiomusic/MainVM.kt:85:    var trendLoading by mutableStateOf(false)
+android/app/src/main/java/app/aiomusic/MainVM.kt:518:        loadTrending()
+android/app/src/main/java/app/aiomusic/MainVM.kt:535:        loadTrending()
+android/app/src/main/java/app/aiomusic/MainVM.kt:573:    fun loadTrending() {
+android/app/src/main/java/app/aiomusic/MainVM.kt:575:            trendLoading = true
+android/app/src/main/java/app/aiomusic/MainVM.kt:579:                trendGlobalMsg = g.second
+android/app/src/main/java/app/aiomusic/MainVM.kt:589:                trendLoading = false
+android/app/src/main/java/app/aiomusic/Ui.kt:1337:        "mix:global" -> if (vm.trendLoading && vm.trendGlobalMsg.isEmpty()) "Loading..." else vm.trendGlobalMsg
+android/app/src/main/java/app/aiomusic/Ui.kt:1338:        "mix:local" -> if (vm.trendLoading && vm.trendLocalMsg.isEmpty()) "Loading..." else vm.trendLocalMsg
+android/app/src/main/java/app/aiomusic/Ui.kt:1360:                    "mix:global", "mix:local" -> !vm.trendLoading
