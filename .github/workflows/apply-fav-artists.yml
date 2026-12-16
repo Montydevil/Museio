@@ -1,0 +1,60 @@
+name: Favourite artists on Home
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-fav-artists.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          D = Path('android/app/src/main/java/app/aiomusic')
+
+          def sub(s, old, new, n=1):
+              assert s.count(old) == n, (old, s.count(old))
+              return s.replace(old, new)
+
+          a = D / 'Artist.kt'
+          s = a.read_text()
+          fn = (
+              '    suspend fun favoriteArtists(vm: MainVM): List<ArtistLite> {\n'
+              '        if (vm.offline) return emptyList()\n'
+              '        val items = getItems(\n'
+              '            vm,\n'
+              '            "/Artists?userId=${vm.store.userId}&Filters=IsFavorite&IsFavorite=true&SortBy=SortName&SortOrder=Ascending&ImageTypeLimit=1&EnableImageTypes=Primary",\n'
+              '        )\n'
+              '        return items.mapNotNull { o ->\n'
+              '            val id = o.optString("Id")\n'
+              '            if (id.isBlank()) null else ArtistLite(id, o.optString("Name"), img(vm, id))\n'
+              '        }\n'
+              '    }\n\n'
+          )
+          s = sub(s, '    private fun localTop(vm: MainVM, limit: Int = 12): List<ArtistLite> {', fn + '    private fun localTop(vm: MainVM, limit: Int = 12): List<ArtistLite> {')
+          a.write_text(s)
+
+          u = D / 'Ui.kt'
+          s = u.read_text()
+          i = s.index('fun HomeScreen(vm: MainVM) {')
+          k = s.index('fun ArtistScreen', i)
+          r = s[i:k]
+          r = sub(r, 'ArtistApi.topArtists(vm)', 'ArtistApi.favoriteArtists(vm)')
+          r = sub(r, 'SectionHeader("Top Artists", "See all")', 'SectionHeader("Favourite Artists", "See all")')
+          r = sub(r, 'LaunchedEffect(vm.offline, vm.nowId) {', 'LaunchedEffect(vm.offline) {')
+          r = sub(r, 'val fresh = TopCache.offline == vm.offline && System.currentTimeMillis() - TopCache.at < 120_000L', 'val fresh = false')
+          s = s[:i] + r + s[k:]
+          u.write_text(s)
+          PY
+          git rm -q --ignore-unmatch scan.txt
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A android
+          git commit -m 'Home: replace Top Artists with Favourite Artists'
+          git push origin HEAD:main
