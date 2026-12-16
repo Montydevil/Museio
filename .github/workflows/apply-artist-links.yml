@@ -1,0 +1,84 @@
+name: Apply artist links
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-artist-links.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          NL = chr(10)
+          d = Path('android/app/src/main/java/app/aiomusic')
+
+          ui = d / 'Ui.kt'
+          s = ui.read_text()
+          i = s.index('fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {')
+          k = s.index('fun SearchTrackRow', i)
+          reg = s[i:k]
+
+          old = '    var q by remember { mutableStateOf("") }'
+          assert reg.count(old) == 1
+          reg = reg.replace(old, old + NL + '    var showAllAlbums by remember { mutableStateOf(false) }')
+
+          old = 'DownloadAction(vm, p.info.name)'
+          assert reg.count(old) == 1
+          reg = reg.replace(old, 'if (p.info.id.isNotBlank()) FavoriteToggle(vm, p.info.id)' + NL + ' ' * 20 + old)
+
+          old = 'item { SectionHeader("Albums") }'
+          assert reg.count(old) == 1
+          hdr = NL.join([
+              'item {',
+              '                if (albumsShown.size > 2) SectionHeader("Albums", if (showAllAlbums) "Show less" else "See all") { showAllAlbums = !showAllAlbums } else SectionHeader("Albums")',
+              '            }',
+          ])
+          reg = reg.replace(old, hdr)
+
+          old = NL.join([
+              '            item {',
+              '                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {',
+              '                    items(albumsShown) { a -> AlbumCard(a) { vm.openAlbum(a) } }',
+              '                }',
+              '            }',
+          ])
+          assert reg.count(old) == 1
+          new = NL.join([
+              '            if (showAllAlbums) {',
+              '                items(albumsShown) { a -> AlbumRow(a) { vm.openAlbum(a) } }',
+              '            } else {',
+              '                item {',
+              '                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {',
+              '                        items(albumsShown) { a -> AlbumCard(a) { vm.openAlbum(a) } }',
+              '                    }',
+              '                }',
+              '            }',
+          ])
+          reg = reg.replace(old, new)
+          s = s[:i] + reg + s[k:]
+
+          old = 'Text(info.artist, fontSize = 20.sp, color = acc, textAlign = TextAlign.Center)'
+          assert s.count(old) == 1
+          s = s.replace(old, 'ArtistLinks(vm, info.artist, androidx.compose.ui.text.TextStyle(fontSize = 20.sp, textAlign = TextAlign.Center), acc, Modifier.fillMaxWidth())')
+          ui.write_text(s)
+
+          pl = d / 'Player.kt'
+          s = pl.read_text()
+          old = 'Text(vm.nowArtist, fontSize = 16.sp, color = glow, maxLines = 1, overflow = TextOverflow.Ellipsis)'
+          assert s.count(old) == 1
+          s = s.replace(old, 'ArtistLinks(vm, vm.nowArtist, androidx.compose.ui.text.TextStyle(fontSize = 16.sp), glow, enabled = !vm.nowId.startsWith("pod:"))')
+          pl.write_text(s)
+          PY
+          git rm -q --ignore-unmatch scan.txt
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A android
+          git commit -m 'Favourite artists, linked artist names, show all albums on artist page'
+          git push origin HEAD:main
