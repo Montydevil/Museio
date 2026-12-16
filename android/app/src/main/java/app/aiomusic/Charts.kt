@@ -1,5 +1,6 @@
 package app.aiomusic
 
+import android.text.Html
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -30,11 +31,39 @@ object Charts {
         }
     }
 
+    private fun getHtml(url: String): String {
+        val req = Request.Builder().url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+            .header("Accept", "text/html,application/xhtml+xml")
+            .build()
+        client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw HttpError(r.code, "HTTP ${r.code}")
+            return r.body?.string().orEmpty()
+        }
+    }
+
+    private val billboardTitle = Regex("""<h3[^>]*id="title-of-a-story"[^>]*>(.*?)</h3>""", RegexOption.DOT_MATCHES_ALL)
+    private val billboardArtist = Regex("""<span[^>]*class="[^"]*a-no-trucate[^"]*"[^>]*>(.*?)</span>""", RegexOption.DOT_MATCHES_ALL)
+    private val htmlTags = Regex("""<[^>]+>""")
+    private val spaces = Regex("""\s+""")
+
+    private fun htmlText(s: String): String =
+        Html.fromHtml(htmlTags.replace(s, " "), Html.FROM_HTML_MODE_LEGACY).toString().replace(spaces, " ").trim()
+
     private fun deezerGlobal(): List<ChartEntry> {
         val a = getJson("https://api.deezer.com/chart/0/tracks?limit=100").getJSONArray("data")
         return (0 until a.length()).map {
             val o = a.getJSONObject(it)
             ChartEntry(o.optString("title"), o.optJSONObject("artist")?.optString("name").orEmpty())
+        }
+    }
+
+    private fun billboardGlobal(): List<ChartEntry> {
+        val html = getHtml("https://www.billboard.com/charts/billboard-global-200/")
+        return html.split("o-chart-results-list-row-container").drop(1).mapNotNull { chunk ->
+            val t = billboardTitle.find(chunk)?.groupValues?.get(1)?.let { htmlText(it) }.orEmpty()
+            val a = billboardArtist.find(chunk)?.groupValues?.get(1)?.let { htmlText(it) }.orEmpty()
+            if (t.isBlank()) null else ChartEntry(t, a)
         }
     }
 
@@ -57,7 +86,19 @@ object Charts {
             emptyList()
         }
         if (list.size < 10) {
-            Logs.w("charts", "Primary global chart returned ${list.size} entries, using fallback")
+            Logs.w("charts", "Primary global chart returned ${list.size} entries, trying Billboard Global 200")
+            list = try {
+                billboardGlobal().filter { it.title.isNotBlank() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w("charts", "Billboard Global 200 failed: ${e.message}")
+                emptyList()
+            }
+            if (list.isNotEmpty()) Logs.i("charts", "Billboard Global 200 parsed: ${list.size} entries")
+        }
+        if (list.size < 10) {
+            Logs.w("charts", "Billboard chart returned ${list.size} entries, using ListenBrainz")
             list = listenBrainzGlobal().filter { it.title.isNotBlank() }
         }
         Logs.i("charts", "Global chart loaded: ${list.size} entries")
