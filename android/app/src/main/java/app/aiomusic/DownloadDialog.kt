@@ -171,6 +171,7 @@ fun DownloadDialog(vm: MainVM, title: String, load: suspend () -> DownloadPlan, 
                             }
                         }
                         onClose()
+                        onClose()
                     }
                 },
                 enabled = canStart,
