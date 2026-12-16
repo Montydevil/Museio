@@ -1,0 +1,229 @@
+960:fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
+961-    val scope = rememberCoroutineScope()
+962-    var shuffling by remember { mutableStateOf(false) }
+963-    var searching by remember { mutableStateOf(false) }
+964-    var q by remember { mutableStateOf("") }
+965-    val applied = rememberApplied(q)
+966-    val topShown = p.top.withIndex().filter { matchesQuery(applied, it.value.title, it.value.album) }
+967-    val albumsShown = p.albums.filter { matchesQuery(applied, it.title, it.year) }
+968-    ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+969-        item {
+970-            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+971-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+972-                    IconButton(onClick = { ArtistNav.page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
+973-                    Spacer(Modifier.weight(1f))
+974-                    SearchToggle(searching) { searching = !searching; if (!searching) q = "" }
+975-                    DownloadAction(vm, p.info.name) { planForTracks(vm, ArtistApi.allTracks(vm, jelly, p.info)) }
+976-                }
+977-                ArtistAvatar(p.info, 140.dp)
+978-                Spacer(Modifier.height(12.dp))
+979-                Text(p.info.name, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+980-                Spacer(Modifier.height(12.dp))
+981-                WideButton(if (shuffling) "Loading tracks..." else "Shuffle all albums", Icons.Filled.Shuffle, !shuffling && !p.loading) {
+982-                    shuffling = true
+983-                    vm.status = ""
+984-                    scope.launch {
+985-                        try {
+986-                            val t = ArtistApi.allTracks(vm, jelly, p.info)
+987-                            if (t.isEmpty()) vm.status = "No tracks found for this artist" else vm.playList(t, t.indices.random(), true)
+988-                        } catch (e: CancellationException) {
+989-                            throw e
+990-                        } catch (e: Exception) {
+991-                            Logs.w("artist", "Shuffle failed: ${e.message}")
+992-                            vm.status = "Could not load this artist's tracks"
+993-                        } finally {
+994-                            shuffling = false
+995-                        }
+996-                    }
+997-                }
+998-                if (vm.status.isNotEmpty()) {
+999-                    Spacer(Modifier.height(8.dp))
+1000-                    Text(vm.status, fontSize = 13.sp, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+1001-                }
+1002-            }
+1003-        }
+1004-        if (searching) item { DetailSearchField(q, { q = it }, "Search songs and albums") }
+1005-    item { SectionHeader("Top songs") }
+1006-        if (p.loading) {
+1007-            item { Text("Loading...", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+1008-        } else if (p.top.isEmpty()) {
+1009-            item { Text("No songs found", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+1010-        }
+1011-        items(topShown) { iv ->
+1012-    val i = iv.index
+1013-    val t = iv.value
+1014-            val on = vm.nowId == t.id
+1015-            Row(Modifier.fillMaxWidth().then(trackMenuGesture(vm, t) { vm.playList(p.top, i) }).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+1016-                AsyncImage(
+1017-                    model = t.cover, contentDescription = null, contentScale = ContentScale.Crop,
+1018-                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
+1019-                )
+1020-                Spacer(Modifier.width(12.dp))
+1021-                Column(Modifier.weight(1f)) {
+1022-                    Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
+1023-                    Text(t.album, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+1024-                    }
+1025-                    Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+1026-                    Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
+1027-                        TrackDlMark(vm, t.id)
+1028-                    }
+1029-            }
+1030-            HorizontalDivider(Modifier.padding(start = 16.dp))
+1031-        }
+1032-        if (albumsShown.isNotEmpty()) {
+1033-            item { SectionHeader("Albums") }
+1034-            item {
+1035-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+1036-                    items(albumsShown) { a -> AlbumCard(a) { vm.openAlbum(a) } }
+1037-                }
+1038-            }
+1039-        }
+1040-    }
+1041-}
+1042-
+1043-@Composable
+1044-fun SearchTrackRow(vm: MainVM, t: TrackLite, playing: Boolean, onClick: () -> Unit) {
+1045-    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+1046-        AsyncImage(
+1047-            model = t.cover, contentDescription = null, contentScale = ContentScale.Crop,
+1048-            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)).background(Placeholder),
+1049-        )
+1050-        Spacer(Modifier.width(12.dp))
+1051-        Column(Modifier.weight(1f)) {
+1052-            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (playing) acc else MaterialTheme.colorScheme.onSurface)
+1053-            Text(
+1054-                listOf(t.artist, t.album).filter { it.isNotBlank() }.joinToString(" - "),
+1055-                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+1056-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+1057-            )
+1058-        }
+1059-        Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+1060-        Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
+1061-            TrackDlMark(vm, t.id)
+1062-        }
+1063-        TrackRowMenu(vm, t)
+1064-    }
+1065-}
+1066-
+1067-@Composable
+1068-fun SearchPlaylistRow(p: PlaylistLite, onClick: () -> Unit) {
+1069-    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+1070-        MixCover(listOf(p.cover), 56.dp, 6.dp)
+1071-        Spacer(Modifier.width(12.dp))
+1072-        Column(Modifier.weight(1f)) {
+1073-            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+1074-            Text("Playlist - ${p.count} tracks", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+1075-        }
+1076-    }
+1077-}
+1078-
+1079-@Composable
+1080-fun SearchArtistRow(a: ArtistLite, onClick: () -> Unit) {
+1081-    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+1082-        ArtistAvatar(a, 56.dp)
+1083-        Spacer(Modifier.width(12.dp))
+1084-        Column(Modifier.weight(1f)) {
+1085-            Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+1086-            Text("Artist", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+1087-        }
+1088-    }
+1089-}
+1090-
+=====ALBUMSCREEN
+1386:fun AlbumScreen(vm: MainVM, a: AlbumFull) {
+1387-    val info = a.info
+1388-    val have = a.tracks.count { vm.dl.files.containsKey(it.id) }
+1389-    val working = a.tracks.any { vm.dl.progress.containsKey(it.id) }
+1390-    val all = a.tracks.isNotEmpty() && have == a.tracks.size
+1391-    var q by remember { mutableStateOf("") }
+1392-    var applied by remember { mutableStateOf("") }
+1393-    var searching by remember { mutableStateOf(false) }
+1394-    LaunchedEffect(q) {
+1395-        delay(300)
+1396-        applied = q.trim()
+1397-    }
+1398-    val shown = a.tracks.withIndex().filter {
+1399-        applied.isEmpty() || it.value.title.contains(applied, ignoreCase = true) || it.value.artist.contains(applied, ignoreCase = true)
+1400-    }
+1401-    ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+1402-        item {
+1403-            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+1404-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+1405-                    IconButton(onClick = { vm.album = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
+1406-                    Spacer(Modifier.weight(1f))
+1407-                    SearchToggle(searching) { searching = !searching; if (!searching) q = "" }
+1408-                    FavoriteToggle(vm, info.id)
+1409-                    DownloadAction(vm, info.title, a.tracks.map { it.id }) { planForAlbum(vm, a) }
+1410-                }
+1411-                AsyncImage(
+1412-                    model = info.cover, contentDescription = null, contentScale = ContentScale.Crop,
+1413-                    modifier = Modifier.size(260.dp).shadow(12.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(Placeholder),
+1414-                )
+1415-                Spacer(Modifier.height(16.dp))
+1416-                Text(info.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+1417-                Text(info.artist, fontSize = 20.sp, color = acc, textAlign = TextAlign.Center)
+1418-                if (info.year.isNotBlank()) Text(info.year, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+1419-                Spacer(Modifier.height(16.dp))
+1420-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+1421-                    PillButton("Play", Icons.Filled.PlayArrow) { vm.playAlbum(false) }
+1422-                    PillButton("Shuffle", Icons.Filled.Shuffle) { vm.playAlbum(true) }
+1423-                }
+1424-                Spacer(Modifier.height(10.dp))
+1425-                if (working) {
+1426-                    WideButton("Downloading...", Icons.Filled.Download, false) { }
+1427-                } else if (all || (vm.offline && have > 0)) {
+1428-                    WideButton("Remove download", Icons.Filled.Delete, true) { vm.removeAlbumDownload(info.id) }
+1429-                }
+1430-                if (vm.status.isNotEmpty()) {
+1431-                    Spacer(Modifier.height(10.dp))
+=====NOWARTIST
+android/app/src/main/java/app/aiomusic/Player.kt-314-                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+android/app/src/main/java/app/aiomusic/Player.kt-315-                            Column(Modifier.weight(1f)) {
+android/app/src/main/java/app/aiomusic/Player.kt-316-                                Text(vm.nowTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+android/app/src/main/java/app/aiomusic/Player.kt:317:                                Text(vm.nowArtist, fontSize = 16.sp, color = glow, maxLines = 1, overflow = TextOverflow.Ellipsis)
+android/app/src/main/java/app/aiomusic/Player.kt-318-                            }
+android/app/src/main/java/app/aiomusic/Player.kt-319-                            IconButton(onClick = { vm.toggleFavorite() }) {
+android/app/src/main/java/app/aiomusic/Player.kt-320-                                Icon(
+--
+android/app/src/main/java/app/aiomusic/Player.kt-422-                Spacer(Modifier.width(10.dp))
+android/app/src/main/java/app/aiomusic/Player.kt-423-                Column(Modifier.weight(1f)) {
+android/app/src/main/java/app/aiomusic/Player.kt-424-                    Text(vm.nowTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+android/app/src/main/java/app/aiomusic/Player.kt:425:                    Text(vm.nowArtist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = White70)
+android/app/src/main/java/app/aiomusic/Player.kt-426-                }
+android/app/src/main/java/app/aiomusic/Player.kt-427-                PlayPauseButton(vm.isPlaying, 44.dp, Color.White) { vm.toggle() }
+android/app/src/main/java/app/aiomusic/Player.kt-428-                SkipButton(Icons.Filled.SkipNext, "Next", 1, 44.dp, 28.dp, Color.White) { vm.next() }
+--
+android/app/src/main/java/app/aiomusic/Ui.kt-667-                    Column(Modifier.weight(1f)) {
+android/app/src/main/java/app/aiomusic/Ui.kt-668-                        Text(d.info.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+android/app/src/main/java/app/aiomusic/Ui.kt-669-                        Text(
+android/app/src/main/java/app/aiomusic/Ui.kt:670:                            "${d.info.artist} - ${d.tracks.size} track(s)",
+android/app/src/main/java/app/aiomusic/Ui.kt-671-                            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+android/app/src/main/java/app/aiomusic/Ui.kt-672-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+android/app/src/main/java/app/aiomusic/Ui.kt-673-                        )
+--
+android/app/src/main/java/app/aiomusic/Ui.kt-742-        )
+android/app/src/main/java/app/aiomusic/Ui.kt-743-        Spacer(Modifier.height(6.dp))
+android/app/src/main/java/app/aiomusic/Ui.kt-744-        Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+android/app/src/main/java/app/aiomusic/Ui.kt:745:        Text(a.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+android/app/src/main/java/app/aiomusic/Ui.kt-746-    }
+android/app/src/main/java/app/aiomusic/Ui.kt-747-}
+android/app/src/main/java/app/aiomusic/Ui.kt-748-
+--
+android/app/src/main/java/app/aiomusic/Ui.kt-819-        Column(Modifier.weight(1f)) {
+android/app/src/main/java/app/aiomusic/Ui.kt-820-            Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+android/app/src/main/java/app/aiomusic/Ui.kt-821-            Text(
+android/app/src/main/java/app/aiomusic/Ui.kt:822:                listOf(a.artist, a.year).filter { it.isNotBlank() }.joinToString(" - "),
+android/app/src/main/java/app/aiomusic/Ui.kt-823-                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+android/app/src/main/java/app/aiomusic/Ui.kt-824-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+android/app/src/main/java/app/aiomusic/Ui.kt-825-            )
+--
+android/app/src/main/java/app/aiomusic/Ui.kt-1414-                )
+android/app/src/main/java/app/aiomusic/Ui.kt-1415-                Spacer(Modifier.height(16.dp))
+android/app/src/main/java/app/aiomusic/Ui.kt-1416-                Text(info.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+android/app/src/main/java/app/aiomusic/Ui.kt:1417:                Text(info.artist, fontSize = 20.sp, color = acc, textAlign = TextAlign.Center)
+android/app/src/main/java/app/aiomusic/Ui.kt-1418-                if (info.year.isNotBlank()) Text(info.year, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+android/app/src/main/java/app/aiomusic/Ui.kt-1419-                Spacer(Modifier.height(16.dp))
+android/app/src/main/java/app/aiomusic/Ui.kt-1420-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+=====CLASSES
+android/app/src/main/java/app/aiomusic/Search.kt:14:data class ArtistLite(val id: String, val name: String, val cover: String)
+android/app/src/main/java/app/aiomusic/MainVM.kt:94:    var nowArtist by mutableStateOf("")
