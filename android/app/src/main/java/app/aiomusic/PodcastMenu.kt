@@ -139,6 +139,7 @@ fun PodcastEpisodeMenu(vm: MainVM, p: Podcast, e: Episode, onClose: () -> Unit) 
     val ctx = LocalContext.current.applicationContext
     val downloaded = PodcastDownloads.has(ctx, e)
     val busy = PodcastDownloads.active[e.id] == true
+    val played = PodcastStore.isPlayed(e.id)
 
     fun toast(t: String) = Toast.makeText(ctx, t, Toast.LENGTH_SHORT).show()
 
@@ -149,13 +150,15 @@ fun PodcastEpisodeMenu(vm: MainVM, p: Podcast, e: Episode, onClose: () -> Unit) 
         contentColor = Color.White,
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-            PodMenuRow(Icons.Filled.Check, "Mark as finished") {
-                PodcastStore.load(ctx)
-                PodcastStore.markPlayed(ctx, e.id)
-                toast("Marked as finished")
-                onClose()
+            if (!played) {
+                PodMenuRow(Icons.Filled.Check, "Mark as finished") {
+                    PodcastStore.load(ctx)
+                    PodcastStore.markPlayed(ctx, e.id)
+                    toast("Marked as finished")
+                    onClose()
+                }
             }
-            if (PodcastStore.progress[e.id] != null) {
+            if (played || PodcastStore.progress[e.id] != null) {
                 PodMenuRow(Icons.Filled.Replay, "Start from beginning") {
                     PodcastStore.load(ctx)
                     PodcastStore.clearProgress(ctx, e.id)
