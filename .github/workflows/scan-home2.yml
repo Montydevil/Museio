@@ -15,9 +15,9 @@ jobs:
           ref: main
       - run: |
           D=android/app/src/main/java/app/aiomusic
-          grep -n -A125 '^fun HomeScreen' $D/Ui.kt > scan.txt || true
-          echo '=====VM' >> scan.txt
-          grep -n -A32 -E 'fun loadPlaylists|fun loadHome' $D/MainVM.kt >> scan.txt || true
+          grep -n -A60 'fun loadRows' $D/MainVM.kt > scan.txt || true
+          echo '=====ASSIGN' >> scan.txt
+          grep -n -E 'recommended =|trendGlobal =|trendByCountry =|var recommended|var trendGlobal' $D/MainVM.kt >> scan.txt || true
           git config user.name github-actions
           git config user.email github-actions@users.noreply.github.com
           git add scan.txt
