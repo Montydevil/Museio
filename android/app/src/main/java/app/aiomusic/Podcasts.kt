@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -64,7 +65,7 @@ import java.util.concurrent.TimeUnit
 
 data class Podcast(val feed: String, val title: String, val author: String, val art: String)
 
-data class Episode(val id: String, val title: String, val audio: String, val date: String, val ms: Long?, val art: String)
+data class Episode(val id: String, val title: String, val audio: String, val date: String, val ms: Long?, val art: String, val desc: String = "")
 
 object PodcastNav {
     var active by mutableStateOf(false)
@@ -103,6 +104,7 @@ object PodcastNav {
 
 object PodcastStore {
     val subs = mutableStateListOf<Podcast>()
+    val played = mutableStateMapOf<String, Boolean>()
     private var loaded = false
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("museio_podcasts", Context.MODE_PRIVATE)
@@ -119,6 +121,12 @@ object PodcastStore {
         } catch (e: Exception) {
             Logs.w("podcasts", "Could not read subscriptions: ${e.message}")
         }
+        try {
+            val pl = JSONArray(prefs(ctx).getString("played", "[]"))
+            for (i in 0 until pl.length()) played[pl.getString(i)] = true
+        } catch (e: Exception) {
+            Logs.w("podcasts", "Could not read played episodes: ${e.message}")
+        }
     }
 
     fun persist(ctx: Context) {
@@ -130,6 +138,14 @@ object PodcastStore {
     }
 
     fun isSub(feed: String): Boolean = subs.any { it.feed == feed }
+
+    fun isPlayed(id: String): Boolean = played[id] == true
+
+    fun markPlayed(ctx: Context, id: String) {
+        if (played[id] == true) return
+        played[id] = true
+        prefs(ctx).edit().putString("played", JSONArray(played.keys.toList()).toString()).apply()
+    }
 
     fun add(ctx: Context, p: Podcast) {
         if (isSub(p.feed)) return
@@ -187,6 +203,20 @@ object PodcastApi {
         s.take(16)
     }
 
+    private fun clean(html: String): String {
+        if (html.isBlank()) return ""
+        val t = android.text.Html.fromHtml(html, android.text.Html.FROM_HTML_MODE_COMPACT).toString()
+        val sb = StringBuilder()
+        for (ch in t) {
+            if (ch.isWhitespace()) {
+                if (sb.isNotEmpty() && sb.last() != ' ') sb.append(' ')
+            } else {
+                sb.append(ch)
+            }
+        }
+        return sb.toString().trim().take(1500)
+    }
+
     suspend fun episodes(feed: String, fallbackArt: String): List<Episode> = withContext(Dispatchers.IO) {
         val xml = get(feed)
         val p = Xml.newPullParser()
@@ -200,6 +230,7 @@ object PodcastApi {
         var date = ""
         var dur = ""
         var art = ""
+        var desc = ""
         var chanArt = fallbackArt
         var ev = p.eventType
         while (ev != XmlPullParser.END_DOCUMENT && out.size < 300) {
@@ -213,12 +244,16 @@ object PodcastApi {
                     date = ""
                     dur = ""
                     art = ""
+                    desc = ""
                 } else if (inItem && n == "title") {
                     title = p.nextText().trim()
                 } else if (inItem && n == "guid") {
                     guid = p.nextText().trim()
                 } else if (inItem && n == "pubDate") {
                     date = p.nextText().trim()
+                } else if (inItem && (n == "description" || n == "itunes:summary" || n == "content:encoded")) {
+                    val t = p.nextText()
+                    if (n == "description" || desc.isBlank()) desc = t
                 } else if (inItem && n == "itunes:duration") {
                     dur = p.nextText().trim()
                 } else if (inItem && n == "enclosure") {
@@ -230,7 +265,7 @@ object PodcastApi {
             } else if (ev == XmlPullParser.END_TAG && p.name == "item") {
                 inItem = false
                 if (audio.isNotBlank()) {
-                    out.add(Episode("pod:" + guid.ifBlank { audio }, title.ifBlank { "Episode" }, secure(audio), fmtDate(date), parseDur(dur), art.ifBlank { chanArt }))
+                    out.add(Episode("pod:" + guid.ifBlank { audio }, title.ifBlank { "Episode" }, secure(audio), fmtDate(date), parseDur(dur), art.ifBlank { chanArt }, clean(desc)))
                 }
             }
             ev = p.next()
@@ -493,6 +528,7 @@ private fun PodcastShow(vm: MainVM, p: Podcast) {
         }
         loading = false
     }
+    remember { PodcastStore.load(ctx) }
     val subbed = PodcastStore.isSub(p.feed)
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -520,6 +556,7 @@ private fun PodcastShow(vm: MainVM, p: Podcast) {
         LazyColumn(Modifier.fillMaxSize()) {
             items(eps) { e ->
                 val on = vm.nowId == e.id
+                val played = PodcastStore.isPlayed(e.id)
                 Column(
                     Modifier.fillMaxWidth().clickable {
                         val md = MediaMetadata.Builder().setTitle(e.title).setArtist(p.title).setAlbumTitle(p.title)
@@ -527,13 +564,48 @@ private fun PodcastShow(vm: MainVM, p: Podcast) {
                         if (e.art.isNotBlank()) md.setArtworkUri(Uri.parse(e.art))
                         val item = MediaItem.Builder().setMediaId(e.id).setUri(e.audio).setMediaMetadata(md.build()).build()
                         vm.playMediaItems(listOf(item), 0)
+                        PodcastStore.markPlayed(ctx, e.id)
                     }.padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
-                    Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
-                    Text(
-                        listOf(e.date, fmt(e.ms)).filter { it.isNotBlank() }.joinToString("  -  "),
-                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            e.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            color = if (on) acc else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (played) {
+                            Spacer(Modifier.width(8.dp))
+                            Icon(Icons.Filled.Check, "Played", tint = acc, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (played) {
+                            Text(
+                                "Played", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = acc,
+                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(acc.copy(alpha = 0.15f)).padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            listOf(e.date, fmt(e.ms)).filter { it.isNotBlank() }.joinToString("  -  "),
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (e.desc.isNotBlank()) {
+                        var more by remember(e.id) { mutableStateOf(false) }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            e.desc, fontSize = 13.sp, lineHeight = 18.sp,
+                            maxLines = if (more) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        )
+                        if (e.desc.length > 140) {
+                            Text(
+                                if (more) "Show less" else "Read more", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = acc,
+                                modifier = Modifier.clickable { more = !more }.padding(vertical = 4.dp),
+                            )
+                        }
+                    }
                 }
                 HorizontalDivider(Modifier.padding(start = 16.dp))
             }
