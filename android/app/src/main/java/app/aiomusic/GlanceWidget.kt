@@ -535,7 +535,7 @@ private fun WControlIcon(resId: Int, tint: Int, action: Action, size: Dp) {
 @Composable
 private fun WPrevControl(context: Context, s: WidgetSnapshot, fgInt: Int, size: Dp) {
     if (s.pod) {
-        WSeekButton("-10", fgInt, wControl(context, PlaybackService.ACTION_BACK10), size)
+        WControlIcon(R.drawable.ic_widget_replay10, fgInt, wControl(context, PlaybackService.ACTION_BACK10), size)
     } else {
         WControlIcon(R.drawable.ic_widget_previous, fgInt, wControl(context, PlaybackService.ACTION_PREV), size)
     }
@@ -544,19 +544,9 @@ private fun WPrevControl(context: Context, s: WidgetSnapshot, fgInt: Int, size: 
 @Composable
 private fun WNextControl(context: Context, s: WidgetSnapshot, fgInt: Int, size: Dp) {
     if (s.pod) {
-        WSeekButton("+10", fgInt, wControl(context, PlaybackService.ACTION_FWD10), size)
+        WControlIcon(R.drawable.ic_widget_forward10, fgInt, wControl(context, PlaybackService.ACTION_FWD10), size)
     } else {
         WControlIcon(R.drawable.ic_widget_next, fgInt, wControl(context, PlaybackService.ACTION_NEXT), size)
-    }
-}
-
-@Composable
-private fun WSeekButton(label: String, tint: Int, action: Action, size: Dp) {
-    Box(modifier = GlanceModifier.size(size).clickable(action), contentAlignment = Alignment.Center) {
-        Text(
-            text = label,
-            style = TextStyle(color = ColorProvider(Color(tint)), fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
-        )
     }
 }
 
