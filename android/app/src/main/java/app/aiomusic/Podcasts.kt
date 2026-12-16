@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
@@ -156,6 +157,10 @@ object PodcastStore {
         val o = JSONObject()
         for ((k, v) in progress) o.put(k, JSONArray().put(v.first).put(v.second))
         prefs(ctx).edit().putString("progress", o.toString()).apply()
+    }
+
+    fun clearProgress(ctx: Context, id: String) {
+        if (progress.remove(id) != null) writeProgress(ctx)
     }
 
     fun saveProgress(ctx: Context, id: String, pos: Long, dur: Long) {
@@ -538,6 +543,7 @@ private fun PodcastSearch() {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PodcastShow(vm: MainVM, p: Podcast) {
     val ctx = LocalContext.current
@@ -559,6 +565,8 @@ private fun PodcastShow(vm: MainVM, p: Podcast) {
     }
     remember { PodcastStore.load(ctx) }
     val subbed = PodcastStore.isSub(p.feed)
+    var menuFor by remember { mutableStateOf<Episode?>(null) }
+    menuFor?.let { ep -> PodcastEpisodeMenu(vm, p, ep) { menuFor = null } }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { PodcastNav.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = acc) }
@@ -587,11 +595,11 @@ private fun PodcastShow(vm: MainVM, p: Podcast) {
                 val on = vm.nowId == e.id
                 val played = PodcastStore.isPlayed(e.id)
                 Column(
-                    Modifier.fillMaxWidth().clickable {
+                    Modifier.fillMaxWidth().combinedClickable(onLongClick = { menuFor = e }) {
                         val md = MediaMetadata.Builder().setTitle(e.title).setArtist(p.title).setAlbumTitle(p.title)
                             .setExtras(Bundle().apply { putString("feed", p.feed); putString("art", p.art); putString("author", p.author) })
                         if (e.art.isNotBlank()) md.setArtworkUri(Uri.parse(e.art))
-                        val item = MediaItem.Builder().setMediaId(e.id).setUri(e.audio).setMediaMetadata(md.build()).build()
+                        val item = MediaItem.Builder().setMediaId(e.id).setUri(PodcastDownloads.uriFor(ctx, e)).setMediaMetadata(md.build()).build()
                         vm.playMediaItems(listOf(item), 0)
                     }.padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
@@ -615,7 +623,7 @@ private fun PodcastShow(vm: MainVM, p: Podcast) {
                             Spacer(Modifier.width(8.dp))
                         }
                         Text(
-                            listOf(e.date, fmt(e.ms)).filter { it.isNotBlank() }.joinToString("  -  "),
+                            listOf(e.date, fmt(e.ms), if (PodcastDownloads.has(ctx, e)) "Downloaded" else "").filter { it.isNotBlank() }.joinToString("  -  "),
                             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
