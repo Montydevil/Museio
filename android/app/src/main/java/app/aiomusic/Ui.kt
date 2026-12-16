@@ -1098,6 +1098,22 @@ fun SearchScreen(vm: MainVM) {
     var busy by remember { mutableStateOf(false) }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     val scope = rememberCoroutineScope()
+    var pods by remember { mutableStateOf<List<Podcast>>(emptyList()) }
+    LaunchedEffect(q, vm.offline) {
+        val t = q.trim()
+        if (t.isEmpty() || vm.offline) {
+            pods = emptyList()
+            return@LaunchedEffect
+        }
+        delay(500)
+        pods = try {
+            PodcastApi.search(t)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
 
     LaunchedEffect(q, vm.offline) {
         val t = q.trim()
@@ -1128,7 +1144,7 @@ fun SearchScreen(vm: MainVM) {
         Text("Search", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp))
         OutlinedTextField(
             value = q, onValueChange = { q = it; SearchQuery.text = it },
-            placeholder = { Text(if (vm.offline) "Search downloads" else "Songs, albums, playlists, artists") },
+            placeholder = { Text(if (vm.offline) "Search downloads" else "Songs, albums, playlists, artists, podcasts") },
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             trailingIcon = {
                 if (q.isNotEmpty()) IconButton(onClick = { q = ""; SearchQuery.text = "" }) { Icon(Icons.Filled.Close, "Clear") }
@@ -1142,7 +1158,7 @@ fun SearchScreen(vm: MainVM) {
         if (busy) Text("Searching...", modifier = Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         val r = res
         ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-            if (r != null && r.isEmpty() && !busy) {
+            if (r != null && r.isEmpty() && pods.isEmpty() && !busy) {
                 item {
                     Text(
                         "No results for \"${q.trim()}\"",
@@ -1199,6 +1215,15 @@ fun SearchScreen(vm: MainVM) {
                                 }
                             }
                         }
+                    }
+                }
+            }
+            if (pods.isNotEmpty()) {
+                item(key = "h-pods") { SectionHeader("Podcasts") }
+                items(if (expanded["pods"] == true) pods else pods.take(6), key = { "pd-" + it.feed }) { p -> PodcastSearchRow(p) }
+                if (pods.size > 6) item(key = "m-pods") {
+                    TextButton(onClick = { expanded["pods"] = expanded["pods"] != true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text(if (expanded["pods"] == true) "Show less" else "Show all ${pods.size}", color = acc)
                     }
                 }
             }
