@@ -147,20 +147,28 @@ object Charts {
     fun matchLocal(entries: List<ChartEntry>, local: List<TrackLite>): List<TrackLite> =
         entries.mapNotNull { e -> local.firstOrNull { same(e, it) } }.distinctBy { it.id }
 
-    suspend fun matchLibrary(j: Jelly, entries: List<ChartEntry>): List<TrackLite> = coroutineScope {
-        val sem = Semaphore(6)
-        entries.take(100).map { e ->
-            async {
-                sem.withPermit {
-                    try {
-                        j.tracksQuery("SearchTerm=${enc(cleanTitle(e.title))}&Limit=15").firstOrNull { x -> same(e, x) }
-                    } catch (x: CancellationException) {
-                        throw x
-                    } catch (x: Exception) {
-                        null
-                    }
-                }
-            }
-        }.awaitAll().filterNotNull().distinctBy { it.id }
+    private suspend fun search(j: Jelly, e: ChartEntry, term: String, limit: Int): TrackLite? = try {
+    j.tracksQuery("SearchTerm=" + enc(term) + "&Limit=" + limit).firstOrNull { same(e, it) }
+} catch (x: CancellationException) {
+    throw x
+} catch (x: Exception) {
+    null
+}
+
+suspend fun matchOne(j: Jelly, e: ChartEntry): TrackLite? {
+    val title = cleanTitle(e.title)
+    val artist = e.artist.split(",", "&", ";", "/").firstOrNull().orEmpty().trim()
+    if (artist.isNotBlank()) {
+        val hit = search(j, e, title + " " + artist, 25)
+        if (hit != null) return hit
     }
+    return search(j, e, title, 50)
+}
+
+suspend fun matchLibrary(j: Jelly, entries: List<ChartEntry>): List<TrackLite> = coroutineScope {
+    val sem = Semaphore(6)
+    entries.take(100).map { e ->
+        async { sem.withPermit { matchOne(j, e) } }
+    }.awaitAll().filterNotNull().distinctBy { it.id }
+}
 }
