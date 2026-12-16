@@ -204,6 +204,8 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         isPlaying = c.isPlaying
         shuffleOn = c.shuffleModeEnabled
         repeatState = c.repeatMode
+        if (!nowId.startsWith("pod:") && c.playbackParameters.speed != 1f) c.setPlaybackSpeed(1f)
+        speed = c.playbackParameters.speed
         if (nowId != favFor) {
             favFor = nowId
             loadFavorite(nowId)
@@ -220,6 +222,36 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun seek(ms: Long) { controller?.seekTo(ms) }
+
+    var speed by mutableStateOf(1f)
+
+    fun setSpeed(v: Float) {
+        speed = v
+        controller?.setPlaybackSpeed(v)
+    }
+
+    fun skipBy(ms: Long) {
+        val c = controller ?: return
+        val d = c.duration
+        val t = (c.currentPosition + ms).coerceAtLeast(0L)
+        c.seekTo(if (d != C.TIME_UNSET) t.coerceAtMost(d) else t)
+    }
+
+    fun openNowPodcast() {
+        val md = controller?.mediaMetadata ?: return
+        val feed = md.extras?.getString("feed").orEmpty()
+        val title = md.albumTitle?.toString().orEmpty()
+        val known = PodcastStore.subs.firstOrNull { it.feed == feed || it.title == title }
+        val p = known ?: if (feed.isNotEmpty()) {
+            Podcast(feed, title, md.extras?.getString("author").orEmpty(), md.extras?.getString("art").orEmpty())
+        } else null
+        if (p == null) {
+            status = "Podcast page unavailable"
+            return
+        }
+        showNow = false
+        PodcastNav.open(p, false)
+    }
     fun toggle() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNextMediaItem() }
     fun prev() { controller?.let { if (it.currentPosition > 3000) it.seekTo(0) else it.seekToPreviousMediaItem() } }

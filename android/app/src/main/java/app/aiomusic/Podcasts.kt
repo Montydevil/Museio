@@ -2,6 +2,7 @@ package app.aiomusic
 
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.util.Xml
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -522,6 +523,7 @@ private fun PodcastShow(vm: MainVM, p: Podcast) {
                 Column(
                     Modifier.fillMaxWidth().clickable {
                         val md = MediaMetadata.Builder().setTitle(e.title).setArtist(p.title).setAlbumTitle(p.title)
+                            .setExtras(Bundle().apply { putString("feed", p.feed); putString("art", p.art); putString("author", p.author) })
                         if (e.art.isNotBlank()) md.setArtworkUri(Uri.parse(e.art))
                         val item = MediaItem.Builder().setMediaId(e.id).setUri(e.audio).setMediaMetadata(md.build()).build()
                         vm.playMediaItems(listOf(item), 0)

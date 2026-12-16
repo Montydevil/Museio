@@ -36,6 +36,10 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -213,6 +217,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showOutput by rememberSaveable { mutableStateOf(false) }
     var drag by remember { mutableStateOf<Float?>(null) }
+    val isPod = vm.nowId.startsWith("pod:")
     val dur = maxOf(vm.duration, 1L).toFloat()
     val seekAnim = remember { Animatable(0f) }
     val seekScope = rememberCoroutineScope()
@@ -314,7 +319,14 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(vm.nowTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                ArtistLinks(vm, vm.nowArtist, androidx.compose.ui.text.TextStyle(fontSize = 16.sp), glow, enabled = !vm.nowId.startsWith("pod:"))
+                                if (isPod) {
+                                    Text(
+                                        vm.nowArtist, fontSize = 16.sp, color = glow, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.clickable { vm.openNowPodcast() },
+                                    )
+                                } else {
+                                    ArtistLinks(vm, vm.nowArtist, androidx.compose.ui.text.TextStyle(fontSize = 16.sp), glow, enabled = true)
+                                }
                             }
                             IconButton(onClick = { vm.toggleFavorite() }) {
                                 Icon(
@@ -351,9 +363,17 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                             GlowToggle(Icons.Filled.Shuffle, "Shuffle", vm.shuffleOn, glow) { vm.toggleShuffle() }
-                            SkipButton(Icons.Filled.SkipPrevious, "Previous", -1, 56.dp, 38.dp, Color.White) { vm.prev() }
+                            if (isPod) {
+                                SkipButton(Icons.Filled.Replay10, "Back 10 seconds", -1, 56.dp, 38.dp, Color.White) { vm.skipBy(-10_000L) }
+                            } else {
+                                SkipButton(Icons.Filled.SkipPrevious, "Previous", -1, 56.dp, 38.dp, Color.White) { vm.prev() }
+                            }
                             PlayPauseButton(vm.isPlaying, 76.dp, Color.White) { vm.toggle() }
-                            SkipButton(Icons.Filled.SkipNext, "Next", 1, 56.dp, 38.dp, Color.White) { vm.next() }
+                            if (isPod) {
+                                SkipButton(Icons.Filled.Forward10, "Forward 10 seconds", 1, 56.dp, 38.dp, Color.White) { vm.skipBy(10_000L) }
+                            } else {
+                                SkipButton(Icons.Filled.SkipNext, "Next", 1, 56.dp, 38.dp, Color.White) { vm.next() }
+                            }
                             GlowToggle(
                                 if (vm.repeatState == MediaPlayer.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
                                 "Repeat",
@@ -368,6 +388,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                     CarvedLine(Modifier.padding(top = 6.dp))
                     Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         PlayerAction(Icons.Filled.Cast, "Output", showOutput, glow, Modifier.width(88.dp)) { showOutput = true }
+                        if (isPod) SpeedAction(vm, glow, Modifier.width(88.dp))
                         PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.width(88.dp)) { vm.showQueue = true }
                     }
                     }
@@ -395,6 +416,36 @@ private fun PlayerAction(icon: ImageVector, label: String, active: Boolean, glow
         Text(label, fontSize = 12.sp, color = if (active) glow else White70)
     }
 }
+
+@Composable
+private fun SpeedAction(vm: MainVM, glow: Color, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val options = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+    Box(modifier) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { open = true }.padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.height(24.dp), contentAlignment = Alignment.Center) {
+                Text(speedLabel(vm.speed), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (vm.speed != 1f) glow else Color.White)
+            }
+            Text("Speed", fontSize = 12.sp, color = if (vm.speed != 1f) glow else White70)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { s ->
+                DropdownMenuItem(
+                    text = { Text(speedLabel(s), color = if (s == vm.speed) glow else MaterialTheme.colorScheme.onSurface) },
+                    onClick = {
+                        vm.setSpeed(s)
+                        open = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun speedLabel(s: Float): String = (if (s == s.toInt().toFloat()) s.toInt().toString() else s.toString()) + "x"
 
 @Composable
 fun MiniPlayer(vm: MainVM) {
