@@ -1,0 +1,219 @@
+name: Podcast progress, played and controls
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-podcast-progress.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          base = Path('android/app/src/main/java/app/aiomusic')
+
+          def edit(name, subs):
+              p = base / name
+              s = p.read_text()
+              for sub in subs:
+                  old, new, rx = sub[:3]
+                  want = sub[3] if len(sub) > 3 else 1
+                  if rx:
+                      s, n = re.subn(old, new, s)
+                  else:
+                      n = s.count(old)
+                      s = s.replace(old, new)
+                  assert n == want, (name, old, n)
+              p.write_text(s)
+
+          edit('Player.kt', [
+              ('GlowToggle(Icons.Filled.Shuffle, "Shuffle", vm.shuffleOn, glow) { vm.toggleShuffle() }',
+               'if (!isPod) GlowToggle(Icons.Filled.Shuffle, "Shuffle", vm.shuffleOn, glow) { vm.toggleShuffle() }', False),
+              (r'(\n\s*)GlowToggle\(\n(\s*)if \(vm\.repeatState', r'\1if (!isPod) GlowToggle(\n\2if (vm.repeatState', True),
+          ])
+
+          save_fn = (
+              'fun livePosition(): Long = controller?.currentPosition ?: position\n\n'
+              '    private var podJob: Job? = null\n\n'
+              '    private fun podTimer(on: Boolean) {\n'
+              '        podJob?.cancel()\n'
+              '        podJob = if (on) viewModelScope.launch {\n'
+              '            while (true) {\n'
+              '                delay(5000)\n'
+              '                savePod()\n'
+              '            }\n'
+              '        } else null\n'
+              '    }\n\n'
+              '    private fun savePod() {\n'
+              '        val c = controller ?: return\n'
+              '        val id = c.currentMediaItem?.mediaId.orEmpty()\n'
+              '        if (!id.startsWith("pod:")) return\n'
+              '        val d = c.duration\n'
+              '        if (d == C.TIME_UNSET || d <= 0L) return\n'
+              '        val p = c.currentPosition\n'
+              '        val ctx = getApplication<Application>()\n'
+              '        PodcastStore.load(ctx)\n'
+              '        if (c.playbackState == Player.STATE_ENDED || p >= d - 2000L) {\n'
+              '            PodcastStore.markPlayed(ctx, id)\n'
+              '        } else if (p >= 3000L) {\n'
+              '            PodcastStore.saveProgress(ctx, id, p, d)\n'
+              '        }\n'
+              '    }\n\n'
+              '    private fun resumePod(item: MediaItem?, reason: Int) {\n'
+              '        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) return\n'
+              '        val id = item?.mediaId.orEmpty()\n'
+              '        if (!id.startsWith("pod:")) return\n'
+              '        val ctx = getApplication<Application>()\n'
+              '        PodcastStore.load(ctx)\n'
+              '        val saved = PodcastStore.progress[id]?.first ?: return\n'
+              '        controller?.seekTo(saved)\n'
+              '    }'
+          )
+          edit('MainVM.kt', [
+              ('Logs.v("player", if (isPlaying) "Playing" else "Paused or stopped")',
+               'Logs.v("player", if (isPlaying) "Playing" else "Paused or stopped")\n            savePod()\n            podTimer(isPlaying)', False),
+              ('override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {',
+               'override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {\n            resumePod(mediaItem, reason)', False),
+              ('override fun onShuffleModeEnabledChanged(',
+               'override fun onPlaybackStateChanged(state: Int) {\n            if (state == Player.STATE_ENDED) savePod()\n        }\n\n        override fun onShuffleModeEnabledChanged(', False),
+              ('if (!nowId.startsWith("pod:") && c.playbackParameters.speed != 1f) c.setPlaybackSpeed(1f)',
+               'if (!nowId.startsWith("pod:") && c.playbackParameters.speed != 1f) c.setPlaybackSpeed(1f)\n'
+               '        if (nowId.startsWith("pod:")) {\n'
+               '            if (c.repeatMode != Player.REPEAT_MODE_OFF) c.repeatMode = Player.REPEAT_MODE_OFF\n'
+               '            if (c.shuffleModeEnabled) c.shuffleModeEnabled = false\n'
+               '        }', False),
+              ('fun livePosition(): Long = controller?.currentPosition ?: position', save_fn, False),
+          ])
+
+          store_fns = (
+              'val progress = mutableStateMapOf<String, Pair<Long, Long>>()\n\n'
+              '    private fun loadProgress(ctx: Context) {\n'
+              '        try {\n'
+              '            val o = JSONObject(prefs(ctx).getString("progress", "{}"))\n'
+              '            for (k in o.keys()) {\n'
+              '                val a = o.getJSONArray(k)\n'
+              '                progress[k] = Pair(a.getLong(0), a.getLong(1))\n'
+              '            }\n'
+              '        } catch (e: Exception) {\n'
+              '            Logs.w("podcasts", "Could not read episode progress: ${e.message}")\n'
+              '        }\n'
+              '    }\n\n'
+              '    private fun writeProgress(ctx: Context) {\n'
+              '        val o = JSONObject()\n'
+              '        for ((k, v) in progress) o.put(k, JSONArray().put(v.first).put(v.second))\n'
+              '        prefs(ctx).edit().putString("progress", o.toString()).apply()\n'
+              '    }\n\n'
+              '    fun saveProgress(ctx: Context, id: String, pos: Long, dur: Long) {\n'
+              '        progress[id] = Pair(pos, dur)\n'
+              '        writeProgress(ctx)\n'
+              '    }\n\n'
+              '    fun isSub(feed: String): Boolean'
+          )
+          edit('Podcasts.kt', [
+              ('loaded = true', 'loaded = true\n        loadProgress(ctx)', False),
+              ('if (played[id] == true) return',
+               'if (played[id] == true) {\n            if (progress.remove(id) != null) writeProgress(ctx)\n            return\n        }', False),
+              ('fun isSub(feed: String): Boolean', store_fns, False),
+              (r'\n\s*PodcastStore\.markPlayed\(ctx, e\.id\)', '', True),
+              ('if (e.desc.isNotBlank()) {',
+               'val prog = PodcastStore.progress[e.id]\n'
+               '                    if (prog != null && prog.second > 0L) {\n'
+               '                        LinearProgressIndicator(\n'
+               '                            progress = { (prog.first.toFloat() / prog.second).coerceIn(0f, 1f) },\n'
+               '                            color = acc,\n'
+               '                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp),\n'
+               '                        )\n'
+               '                    }\n'
+               '                    if (e.desc.isNotBlank()) {', False),
+          ])
+
+          edit('Player.kt', [
+              ('PlayPauseButton(vm.isPlaying, 44.dp, Color.White) { vm.toggle() }',
+               'if (vm.nowId.startsWith("pod:")) SkipButton(Icons.Filled.Replay10, "Back 10 seconds", -1, 44.dp, 28.dp, Color.White) { vm.skipBy(-10_000L) }\n'
+               '                PlayPauseButton(vm.isPlaying, 44.dp, Color.White) { vm.toggle() }', False),
+              ('SkipButton(Icons.Filled.SkipNext, "Next", 1, 44.dp, 28.dp, Color.White) { vm.next() }',
+               'if (vm.nowId.startsWith("pod:")) {\n'
+               '                    SkipButton(Icons.Filled.Forward10, "Forward 10 seconds", 1, 44.dp, 28.dp, Color.White) { vm.skipBy(10_000L) }\n'
+               '                } else {\n'
+               '                    SkipButton(Icons.Filled.SkipNext, "Next", 1, 44.dp, 28.dp, Color.White) { vm.next() }\n'
+               '                }', False),
+          ])
+
+          edit('PlaybackService.kt', [
+              ('ACTION_PREV -> p?.seekToPreviousMediaItem()',
+               'ACTION_PREV -> p?.seekToPreviousMediaItem()\n'
+               '            ACTION_BACK10 -> p?.let { it.seekTo((it.currentPosition - 10_000L).coerceAtLeast(0L)) }\n'
+               '            ACTION_FWD10 -> p?.let {\n'
+               '                val d = it.duration\n'
+               '                val t = it.currentPosition + 10_000L\n'
+               '                it.seekTo(if (d != C.TIME_UNSET) t.coerceAtMost(d) else t)\n'
+               '            }', False),
+              ('const val ACTION_PREV = "app.museio.widget.PREV"',
+               'const val ACTION_PREV = "app.museio.widget.PREV"\n'
+               '        const val ACTION_BACK10 = "app.museio.widget.BACK10"\n'
+               '        const val ACTION_FWD10 = "app.museio.widget.FWD10"', False),
+              ('setQueued(ctx, queued)',
+               'setQueued(ctx, queued)\n'
+               '        ctx.getSharedPreferences("museio_widget", Context.MODE_PRIVATE).edit()\n'
+               '            .putBoolean("pod", p.currentMediaItem?.mediaId.orEmpty().startsWith("pod:")).apply()', False),
+          ])
+
+          seek_fns = (
+              '@Composable\n'
+              'private fun WPrevControl(context: Context, s: WidgetSnapshot, fgInt: Int, size: Dp) {\n'
+              '    if (s.pod) {\n'
+              '        WSeekButton("-10", fgInt, wControl(context, PlaybackService.ACTION_BACK10), size)\n'
+              '    } else {\n'
+              '        WControlIcon(R.drawable.ic_widget_previous, fgInt, wControl(context, PlaybackService.ACTION_PREV), size)\n'
+              '    }\n'
+              '}\n\n'
+              '@Composable\n'
+              'private fun WNextControl(context: Context, s: WidgetSnapshot, fgInt: Int, size: Dp) {\n'
+              '    if (s.pod) {\n'
+              '        WSeekButton("+10", fgInt, wControl(context, PlaybackService.ACTION_FWD10), size)\n'
+              '    } else {\n'
+              '        WControlIcon(R.drawable.ic_widget_next, fgInt, wControl(context, PlaybackService.ACTION_NEXT), size)\n'
+              '    }\n'
+              '}\n\n'
+              '@Composable\n'
+              'private fun WSeekButton(label: String, tint: Int, action: Action, size: Dp) {\n'
+              '    Box(modifier = GlanceModifier.size(size).clickable(action), contentAlignment = Alignment.Center) {\n'
+              '        Text(\n'
+              '            text = label,\n'
+              '            style = TextStyle(color = ColorProvider(Color(tint)), fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),\n'
+              '        )\n'
+              '    }\n'
+              '}\n\n'
+              '@Composable\n'
+              'private fun WPlayButton('
+          )
+          edit('GlanceWidget.kt', [
+              ('val queued: Boolean = false,', 'val queued: Boolean = false,\n    val pod: Boolean = false,', False),
+              ('val queued = app.getSharedPreferences("museio_widget", Context.MODE_PRIVATE).getBoolean("queued", false)',
+               'val queued = app.getSharedPreferences("museio_widget", Context.MODE_PRIVATE).getBoolean("queued", false)\n'
+               '            val pod = app.getSharedPreferences("museio_widget", Context.MODE_PRIVATE).getBoolean("pod", false)', False),
+              (r'recents,\n(\s*)queued,', r'recents,\n\1queued,\n\1pod,', True),
+              ('WControlIcon(R.drawable.ic_widget_next, fgInt, wControl(context, PlaybackService.ACTION_NEXT), W_SKIP_SIZE)',
+               'WNextControl(context, s, fgInt, W_SKIP_SIZE)', False, 2),
+              ('WControlIcon(R.drawable.ic_widget_previous, fgInt, wControl(context, PlaybackService.ACTION_PREV), W_SKIP_SIZE)',
+               'WPrevControl(context, s, fgInt, W_SKIP_SIZE)', False),
+              ('WControlIcon(R.drawable.ic_widget_previous, fgInt, wControl(context, PlaybackService.ACTION_PREV), skipSize)',
+               'WPrevControl(context, s, fgInt, skipSize)', False),
+              ('WControlIcon(R.drawable.ic_widget_next, fgInt, wControl(context, PlaybackService.ACTION_NEXT), skipSize)',
+               'WNextControl(context, s, fgInt, skipSize)', False),
+              ('@Composable\nprivate fun WPlayButton(', seek_fns, False),
+          ])
+
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A android
+          git diff --cached --quiet || git commit -m 'Podcast: hide shuffle/repeat, played at end, keep progress, 10s skip on mini player and widget'
+          git push origin HEAD:main
