@@ -84,13 +84,18 @@ Museio needs Android 8.0 or newer and has been tested on Android 17. Blurred lyr
 
 ## Build and release
 
-The app is in `android/` (package `app.museio`, Kotlin and Jetpack Compose). Pushes that touch `android/` build a debug APK in GitHub Actions.
+The app is in `android/` (Kotlin and Jetpack Compose, app ID `app.museio`). Pushes that touch `android/` build a debug APK in GitHub Actions, which is saved as the `aiomusic-debug-apk` artifact on the run. The debug build installs alongside the release app as `app.museio.debug`.
 
-To publish a release, open Actions, choose "Release Museio APK", click Run workflow and enter a version such as `0.6.0`. The workflow builds and signs the APK and attaches it to a new GitHub release.
+To publish a release, either:
+
+- Open Actions, choose "Release Museio APK", click Run workflow and enter a version such as `0.3.0`
+- Or push a tag that starts with `v`, such as `v0.3.0`, and the version is taken from the tag
+
+The workflow builds and signs the APK, checks it, and attaches it to a new GitHub release.
 
 Signing uses four repository secrets: `KEYSTORE_B64` (the base64-encoded keystore), `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Keep a backup of the keystore, because apps signed with a different key cannot update over existing installs.
 
-To build locally you need JDK 17 and Gradle 8.9:
+To build locally you need JDK 17 and Gradle 9.9.4:
 
 ```bash
 cd android
