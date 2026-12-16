@@ -962,6 +962,7 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
     var shuffling by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var q by remember { mutableStateOf("") }
+    var showAllAlbums by remember { mutableStateOf(false) }
     val applied = rememberApplied(q)
     val topShown = p.top.withIndex().filter { matchesQuery(applied, it.value.title, it.value.album) }
     val albumsShown = p.albums.filter { matchesQuery(applied, it.title, it.year) }
@@ -972,6 +973,7 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
                     IconButton(onClick = { ArtistNav.page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
                     Spacer(Modifier.weight(1f))
                     SearchToggle(searching) { searching = !searching; if (!searching) q = "" }
+                    if (p.info.id.isNotBlank()) FavoriteToggle(vm, p.info.id)
                     DownloadAction(vm, p.info.name) { planForTracks(vm, ArtistApi.allTracks(vm, jelly, p.info)) }
                 }
                 ArtistAvatar(p.info, 140.dp)
@@ -1030,10 +1032,16 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
             HorizontalDivider(Modifier.padding(start = 16.dp))
         }
         if (albumsShown.isNotEmpty()) {
-            item { SectionHeader("Albums") }
             item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(albumsShown) { a -> AlbumCard(a) { vm.openAlbum(a) } }
+                if (albumsShown.size > 2) SectionHeader("Albums", if (showAllAlbums) "Show less" else "See all") { showAllAlbums = !showAllAlbums } else SectionHeader("Albums")
+            }
+            if (showAllAlbums) {
+                items(albumsShown) { a -> AlbumRow(a) { vm.openAlbum(a) } }
+            } else {
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(albumsShown) { a -> AlbumCard(a) { vm.openAlbum(a) } }
+                    }
                 }
             }
         }
@@ -1414,7 +1422,7 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(info.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                Text(info.artist, fontSize = 20.sp, color = acc, textAlign = TextAlign.Center)
+                ArtistLinks(vm, info.artist, androidx.compose.ui.text.TextStyle(fontSize = 20.sp, textAlign = TextAlign.Center), acc, Modifier.fillMaxWidth())
                 if (info.year.isNotBlank()) Text(info.year, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

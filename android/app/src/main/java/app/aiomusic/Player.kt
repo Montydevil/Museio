@@ -314,7 +314,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(vm.nowTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(vm.nowArtist, fontSize = 16.sp, color = glow, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                ArtistLinks(vm, vm.nowArtist, androidx.compose.ui.text.TextStyle(fontSize = 16.sp), glow, enabled = !vm.nowId.startsWith("pod:"))
                             }
                             IconButton(onClick = { vm.toggleFavorite() }) {
                                 Icon(
