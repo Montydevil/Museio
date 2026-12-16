@@ -221,7 +221,7 @@ jobs:
               ('import androidx.compose.foundation.clickable', 'import androidx.compose.foundation.clickable\nimport androidx.compose.foundation.combinedClickable'),
               ('@Composable\nprivate fun PodcastShow(', '@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)\n@Composable\nprivate fun PodcastShow('),
               ('val subbed = PodcastStore.isSub(p.feed)', 'val subbed = PodcastStore.isSub(p.feed)\n    var menuFor by remember { mutableStateOf<Episode?>(null) }\n    menuFor?.let { ep -> PodcastEpisodeMenu(vm, p, ep) { menuFor = null } }'),
-              ('Modifier.fillMaxWidth().clickable {', 'Modifier.fillMaxWidth().combinedClickable(onLongClick = { menuFor = e }) {'),
+              ('Modifier.fillMaxWidth().clickable {\n', 'Modifier.fillMaxWidth().combinedClickable(onLongClick = { menuFor = e }) {\n'),
               ('.setUri(e.audio)', '.setUri(PodcastDownloads.uriFor(ctx, e))'),
               ('fun saveProgress(ctx: Context, id: String, pos: Long, dur: Long) {', 'fun clearProgress(ctx: Context, id: String) {\n        if (progress.remove(id) != null) writeProgress(ctx)\n    }\n\n    fun saveProgress(ctx: Context, id: String, pos: Long, dur: Long) {'),
               ('listOf(e.date, fmt(e.ms)).filter', 'listOf(e.date, fmt(e.ms), if (PodcastDownloads.has(ctx, e)) "Downloaded" else "").filter'),
