@@ -1,0 +1,32 @@
+name: Close download dialog on start
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-dl-dialog-close.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/java/app/aiomusic/DownloadDialog.kt')
+          s = p.read_text()
+          old = ('                                vm.status = e.message ?: "Download failed"\n'
+                 '                            }\n'
+                 '                        }\n')
+          assert s.count(old) == 1
+          s = s.replace(old, old + '                        onClose()\n')
+          p.write_text(s)
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A android
+          git commit -m 'Download dialog: close once the download starts'
+          git push origin HEAD:main
