@@ -690,6 +690,7 @@ fun MainScaffold(vm: MainVM) {
     BackHandler(enabled = !vm.showNow && vm.album == null && vm.playlist != null) { vm.playlist = null }
     BackHandler(enabled = !vm.showNow && vm.album == null && vm.playlist == null && ArtistNav.page != null) { ArtistNav.page = null }
     BackHandler(enabled = !vm.showNow && vm.album == null && vm.playlist == null && ArtistNav.page == null && SeeAllNav.kind != null) { SeeAllNav.kind = null }
+    BackHandler(enabled = !vm.showNow && vm.album == null && vm.playlist == null && ArtistNav.page == null && SeeAllNav.kind == null && PodcastNav.active) { PodcastNav.close() }
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
@@ -700,9 +701,9 @@ fun MainScaffold(vm: MainVM) {
                         val colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = acc, selectedTextColor = acc, indicatorColor = Color.Transparent,
                         )
-                        NavigationBarItem(tab == 0, { tab = 0; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null }, { Icon(Icons.Filled.Home, null) }, label = { Text("Listen Now") }, colors = colors)
-                        NavigationBarItem(tab == 1, { tab = 1; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null }, { Icon(Icons.Filled.Search, null) }, label = { Text("Search") }, colors = colors)
-                        NavigationBarItem(tab == 2, { tab = 2; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null }, { Icon(Icons.Filled.LibraryMusic, null) }, label = { Text("Library") }, colors = colors)
+                        NavigationBarItem(tab == 0, { tab = 0; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null; PodcastNav.reset() }, { Icon(Icons.Filled.Home, null) }, label = { Text("Listen Now") }, colors = colors)
+                        NavigationBarItem(tab == 1, { tab = 1; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null; PodcastNav.reset() }, { Icon(Icons.Filled.Search, null) }, label = { Text("Search") }, colors = colors)
+                        NavigationBarItem(tab == 2, { tab = 2; vm.album = null; vm.playlist = null; ArtistNav.page = null; SeeAllNav.kind = null; PodcastNav.reset() }, { Icon(Icons.Filled.LibraryMusic, null) }, label = { Text("Library") }, colors = colors)
                     }
                 }
             },
@@ -717,6 +718,8 @@ fun MainScaffold(vm: MainVM) {
                     PlaylistScreen(vm, pl)
                 } else if (ap != null) {
                     ArtistScreen(vm, ap, jelly)
+                } else if (PodcastNav.active) {
+                    PodcastScreen(vm)
                 } else if (SeeAllNav.kind != null) {
                     SeeAllScreen(vm, jelly)
                 } else when (tab) {
@@ -907,6 +910,14 @@ fun HomeScreen(vm: MainVM) {
                 Column(Modifier.fillMaxWidth()) {
                     SectionHeader("Playlists", "See all") { SeeAllNav.kind = "playlists" }
                     PlaylistsRow(vm) { p -> vm.openPlaylist(p) }
+                }
+            }
+        }
+        if (!vm.offline) {
+            item {
+                Column(Modifier.fillMaxWidth()) {
+                    SectionHeader("Podcasts", "Find") { PodcastNav.showSearch() }
+                    PodcastsRow()
                 }
             }
         }

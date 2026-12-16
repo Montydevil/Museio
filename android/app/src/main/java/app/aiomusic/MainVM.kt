@@ -906,6 +906,18 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         queue(a, if (shuffle) a.tracks.indices.random() else 0, shuffle)
     }
 
+    fun playMediaItems(items: List<MediaItem>, index: Int) {
+        val c = controller
+        if (c == null) {
+            status = "Player is not ready yet, try again"
+            return
+        }
+        c.shuffleModeEnabled = false
+        c.setMediaItems(items, index, 0L)
+        c.prepare()
+        c.play()
+    }
+
     fun playList(list: List<TrackLite>, index: Int, shuffle: Boolean = false) {
         val j = jelly ?: return
         val c = controller
