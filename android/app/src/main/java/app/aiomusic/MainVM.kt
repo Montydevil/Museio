@@ -225,7 +225,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
 
     var speed by mutableStateOf(1f)
 
-    fun setSpeed(v: Float) {
+    fun changeSpeed(v: Float) {
         speed = v
         controller?.setPlaybackSpeed(v)
     }

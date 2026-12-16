@@ -436,7 +436,7 @@ private fun SpeedAction(vm: MainVM, glow: Color, modifier: Modifier) {
                 DropdownMenuItem(
                     text = { Text(speedLabel(s), color = if (s == vm.speed) glow else MaterialTheme.colorScheme.onSurface) },
                     onClick = {
-                        vm.setSpeed(s)
+                        vm.changeSpeed(s)
                         open = false
                     },
                 )
