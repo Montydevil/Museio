@@ -1,0 +1,194 @@
+844:fun HomeScreen(vm: MainVM) {
+845-    val scope = rememberCoroutineScope()
+846-    val jelly = rememberJelly(vm)
+847-    var favs by remember { mutableStateOf<List<AlbumLite>>(emptyList()) }
+848-    LaunchedEffect(jelly, vm.offline, vm.album) {
+849-        val j = jelly
+850-        if (j == null || vm.offline) return@LaunchedEffect
+851-        try {
+852-            favs = j.favoriteAlbums()
+853-        } catch (e: CancellationException) {
+854-            throw e
+855-        } catch (e: Exception) {
+856-            Logs.w("home", "Could not load favourite albums: ${e.message}")
+857-        }
+858-    }
+859-    val sections = if (vm.offline) {
+860-        listOf("Downloaded" to vm.dl.albums.map { it.info }).filter { it.second.isNotEmpty() }
+861-    } else {
+862-        listOf("Favourites" to favs).filter { it.second.isNotEmpty() }
+863-    }
+864-    val mixes = buildList {
+865-        add(mix("mix:reco", "Recommended for You", vm.recommended))
+866-        add(mix("mix:global", "Trending - Global", vm.trendGlobal))
+867-        for (t in vm.trendByCountry) add(mix("mix:local:" + t.code, "Trending - ${Charts.countryName(t.code)}", t.tracks))
+868-    }
+869-    var top by remember { mutableStateOf(if (TopCache.offline == vm.offline) TopCache.list else emptyList()) }
+870-    LaunchedEffect(vm.offline, vm.nowId) {
+871-        val fresh = TopCache.offline == vm.offline && System.currentTimeMillis() - TopCache.at < 120_000L
+872-        if (fresh) {
+873-            top = TopCache.list
+874-        } else {
+875-            try {
+876-                val l = ArtistApi.topArtists(vm)
+877-                TopCache.list = l
+878-                TopCache.at = System.currentTimeMillis()
+879-                TopCache.offline = vm.offline
+880-                top = l
+881-            } catch (e: CancellationException) {
+882-                throw e
+883-            } catch (e: Exception) {
+884-                Logs.w("home", "Could not load top artists: ${e.message}")
+885-            }
+886-        }
+887-    }
+888-    val homeState = androidx.compose.foundation.lazy.rememberLazyListState()
+889-    Column(Modifier.fillMaxSize()) {
+890-    HomeHeader(homeState, vm.store.server, vm = vm)
+891-    ScrollbarLazyColumn(Modifier.weight(1f).fillMaxWidth(), state = homeState, contentPadding = PaddingValues(bottom = 16.dp)) {
+892-        if (vm.offline) {
+893-            item { Text("Offline mode. Showing downloads only.", color = acc, modifier = Modifier.padding(horizontal = 16.dp)) }
+894-        }
+895-        if (vm.status.isNotEmpty()) {
+896-            item { Text(vm.status, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+897-        }
+898-        item {
+899-            Column(Modifier.fillMaxWidth()) {
+900-                SectionHeader("Discover")
+901-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+902-                    items(mixes) { m ->
+903-                        MixCard(m.info.name, m.tracks.size, m.tracks.map { it.cover }.distinct().take(4)) { vm.playlist = m }
+904-                    }
+905-                }
+906-            }
+907-        }
+908-        if (vm.playlists.isNotEmpty()) {
+909-            item {
+910-                Column(Modifier.fillMaxWidth()) {
+911-                    SectionHeader("Playlists", "See all") { SeeAllNav.kind = "playlists" }
+912-                    PlaylistsRow(vm) { p -> vm.openPlaylist(p) }
+913-                }
+914-            }
+915-        }
+916-        if (!vm.offline) {
+917-            item {
+918-                Column(Modifier.fillMaxWidth()) {
+919-                    SectionHeader("Podcasts", "Find") { PodcastNav.showSearch() }
+920-                    PodcastsRow()
+921-                }
+922-            }
+923-        }
+924-        if (top.isNotEmpty()) {
+925-            item {
+926-                Column(Modifier.fillMaxWidth()) {
+927-                    SectionHeader("Top Artists", "See all") { SeeAllNav.kind = "artists" }
+928-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+929-                        items(top) { a -> ArtistCard(a) { openArtistPage(scope, vm, jelly, a) } }
+930-                    }
+931-                }
+932-            }
+933-        }
+934-        if (sections.isEmpty()) {
+935-            item {
+936-                Text(
+937-                    if (vm.offline) "Nothing downloaded yet. Turn off offline mode, open an album and tap Download."
+938-                    else if (vm.loadingHome) "Loading..."
+939-                    else "No favourite albums yet. Open an album and tap the heart.",
+940-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
+941-                )
+942-                if (vm.error.isNotEmpty()) Text(vm.error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+943-            }
+944-        }
+945-        items(sections) { (title, list) ->
+946-            if (title == "Favourites") {
+947-                SectionHeader(title, "See all") { SeeAllNav.kind = "favourites" }
+948-            } else {
+949-                Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 8.dp))
+950-            }
+951-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+952-                items(list) { AlbumCard(it) { vm.openAlbum(it) } }
+953-            }
+954-        }
+955-    }
+956-    }
+957-}
+958-
+959-@Composable
+960-fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
+961-    val scope = rememberCoroutineScope()
+962-    var shuffling by remember { mutableStateOf(false) }
+963-    var searching by remember { mutableStateOf(false) }
+964-    var q by remember { mutableStateOf("") }
+965-    var showAllAlbums by remember { mutableStateOf(false) }
+966-    val applied = rememberApplied(q)
+967-    val topShown = p.top.withIndex().filter { matchesQuery(applied, it.value.title, it.value.album) }
+968-    val albumsShown = p.albums.filter { matchesQuery(applied, it.title, it.year) }
+969-    ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+=====VM
+633:    fun loadPlaylists() {
+634-        if (offline) {
+635-            playlists = emptyList()
+636-            return
+637-        }
+638-        val j = jelly ?: return
+639-        if (playlists.isEmpty()) j.cachedPlaylists()?.let { playlists = it }
+640-        viewModelScope.launch {
+641-            try {
+642-                playlists = j.playlists()
+643-                Logs.i("browse", "Playlists loaded: ${playlists.size}")
+644-            } catch (e: CancellationException) {
+645-                throw e
+646-            } catch (e: Exception) {
+647-                Logs.w("browse", "Could not load playlists: ${e.message}")
+648-            }
+649-        }
+650-    }
+651-
+652-    fun openPlaylist(p: PlaylistLite) {
+653-        status = ""
+654-        val j = jelly ?: return
+655-        val saved = j.cachedPlaylist(p.id)
+656-        playlist = PlaylistFull(p, saved ?: emptyList())
+657-        playlistLoadingId = if (saved == null && !offline) p.id else null
+658-        if (offline) return
+659-        viewModelScope.launch {
+660-            try {
+661-                val fresh = j.refreshPlaylist(p.id) { head ->
+662-                    if (saved == null && playlist?.info?.id == p.id) playlist = PlaylistFull(p, head)
+663-                }
+664-                if (playlist?.info?.id == p.id) playlist = PlaylistFull(p, fresh)
+665-                Logs.v("browse", "Opened playlist ${p.name}: ${fresh.size} tracks")
+--
+798:    fun loadHome() {
+799-        loadRows(false)
+800-        if (offline) return
+801-        val j = jelly ?: return
+802-        viewModelScope.launch {
+803-            loadingHome = true
+804-            try {
+805-                recent = j.recent()
+806-                discover = j.random()
+807-                Logs.i("browse", "Home loaded: ${recent.size} recent, ${discover.size} discover")
+808-                error = ""
+809-                retryJob?.cancel()
+810-            } catch (e: CancellationException) {
+811-                throw e
+812-            } catch (e: Exception) {
+813-                fail(e)
+814-            } finally {
+815-                loadingHome = false
+816-            }
+817-        }
+818-    }
+819-
+820-    fun loadLibrary() {
+821-        if (offline) return
+822-        val j = jelly ?: return
+823-        if (loadingLibrary || libraryDone) return
+824-        viewModelScope.launch {
+825-            loadingLibrary = true
+826-            try {
+827-                val page = j.page(library.size, 100)
+828-                library = library + page
+829-                if (page.size < 100) libraryDone = true
+830-                Logs.v("browse", "Library page loaded: ${page.size} albums, ${library.size} total")
