@@ -1,0 +1,39 @@
+name: Player card layout
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-player-layout.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          def sub(s, old, new, n=1):
+              assert s.count(old) == n, (old, s.count(old))
+              return s.replace(old, new)
+
+          p = Path('android/app/src/main/java/app/aiomusic/Player.kt')
+          s = p.read_text()
+          s = sub(s, 'modifier = Modifier.fillMaxSize().clip(artShape).background(PH).carved(artShape),',
+                  'modifier = Modifier.fillMaxSize().clip(artShape).clickable { showLyrics = true }.background(PH).carved(artShape),')
+          s = sub(s, '                        PlayerAction(Icons.Filled.MusicNote, "Lyrics", showLyrics, glow, Modifier.weight(1f)) { showLyrics = !showLyrics }\n', '')
+          s = sub(s, 'Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {',
+                  'Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {')
+          s = sub(s, 'PlayerAction(Icons.Filled.Cast, "Output", showOutput, glow, Modifier.weight(1f))', 'PlayerAction(Icons.Filled.Cast, "Output", showOutput, glow, Modifier.width(88.dp))')
+          s = sub(s, 'PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.weight(1f))', 'PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.width(88.dp))')
+          p.write_text(s)
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A android
+          git commit -m 'Player card: tap artwork for lyrics, remove Lyrics button, Queue on the right'
+          git push origin HEAD:main
