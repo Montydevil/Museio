@@ -4,7 +4,7 @@ import kotlinx.coroutines.CancellationException
 import java.util.Random
 
 object Recommender {
-    private const val SIZE = 30
+    private const val SIZE = 50
     private const val DAY_MS = 86_400_000L
 
     private fun weight(h: Heard, now: Long): Double {
@@ -89,9 +89,9 @@ object Recommender {
             emptyList()
         }
 
-        val fam: List<TrackLite> = if (topArtists.isEmpty()) emptyList() else q("ArtistIds=${topArtists.joinToString(",")}&SortBy=Random&Limit=80")
-        val adj: List<TrackLite> = if (topGenres.isEmpty()) emptyList() else q("Genres=${enc(topGenres.joinToString("|"))}&SortBy=Random&Limit=80")
-        val disc: List<TrackLite> = q("SortBy=Random&Limit=60")
+        val fam: List<TrackLite> = if (topArtists.isEmpty()) emptyList() else q("ArtistIds=${topArtists.joinToString(",")}&SortBy=Random&Limit=120")
+        val adj: List<TrackLite> = if (topGenres.isEmpty()) emptyList() else q("Genres=${enc(topGenres.joinToString("|"))}&SortBy=Random&Limit=120")
+        val disc: List<TrackLite> = q("SortBy=Random&Limit=100")
         val seen = heard.associateBy { it.id }
 
         fun score(t: TrackLite, discover: Boolean): Double {
@@ -113,9 +113,9 @@ object Recommender {
         val famAll = (fam + favs).distinctBy { it.id }
         return select(
             listOf(
-                famAll.map { it to score(it, false) } to 12,
-                adj.map { it to score(it, false) } to 12,
-                disc.map { it to score(it, true) } to 6,
+                famAll.map { it to score(it, false) } to 20,
+                adj.map { it to score(it, false) } to 20,
+                disc.map { it to score(it, true) } to 10,
             ),
             day,
         )
@@ -144,6 +144,6 @@ object Recommender {
             val art = t.artist.split(", ").maxOf { nameScore[it.lowercase()] ?: 0.0 }
             if (art > 0.0) fam.add(t to (s + art)) else disc.add(t to s)
         }
-        return select(listOf(fam to 18, disc to 12), day)
+        return select(listOf(fam to 30, disc to 20), day)
     }
 }
