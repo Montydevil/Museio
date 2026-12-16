@@ -30,25 +30,38 @@ object Charts {
         }
     }
 
+    private fun deezerGlobal(): List<ChartEntry> {
+        val a = getJson("https://api.deezer.com/chart/0/tracks?limit=100").getJSONArray("data")
+        return (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            ChartEntry(o.optString("title"), o.optJSONObject("artist")?.optString("name").orEmpty())
+        }
+    }
+
+    private fun listenBrainzGlobal(): List<ChartEntry> {
+        val a = getJson("https://api.listenbrainz.org/1/stats/sitewide/recordings?range=week&count=100")
+            .getJSONObject("payload").getJSONArray("recordings")
+        return (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            ChartEntry(o.optString("track_name"), o.optString("artist_name"))
+        }
+    }
+
     suspend fun global(): List<ChartEntry> = withContext(Dispatchers.IO) {
-        val list = try {
-            val a = getJson("https://api.deezer.com/chart/0/tracks?limit=100").getJSONArray("data")
-            (0 until a.length()).map {
-                val o = a.getJSONObject(it)
-                ChartEntry(o.optString("title"), o.optJSONObject("artist")?.optString("name").orEmpty())
-            }
+        var list = try {
+            deezerGlobal().filter { it.title.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Logs.w("charts", "Primary global chart failed: ${e.message}")
-            val a = getJson("https://api.listenbrainz.org/1/stats/sitewide/recordings?range=week&count=100")
-                .getJSONObject("payload").getJSONArray("recordings")
-            (0 until a.length()).map {
-                val o = a.getJSONObject(it)
-                ChartEntry(o.optString("track_name"), o.optString("artist_name"))
-            }
+            emptyList()
         }
-        val clean = list.filter { it.title.isNotBlank() }
-        Logs.i("charts", "Global chart loaded: ${clean.size} entries")
-        clean
+        if (list.size < 10) {
+            Logs.w("charts", "Primary global chart returned ${list.size} entries, using fallback")
+            list = listenBrainzGlobal().filter { it.title.isNotBlank() }
+        }
+        Logs.i("charts", "Global chart loaded: ${list.size} entries")
+        list
     }
 
     suspend fun country(code: String): List<ChartEntry> = withContext(Dispatchers.IO) {
@@ -99,7 +112,7 @@ object Charts {
             async {
                 sem.withPermit {
                     try {
-                        j.tracksQuery("SearchTerm=${enc(cleanTitle(e.title))}&Limit=15").firstOrNull { same(e, it) }
+                        j.tracksQuery("SearchTerm=${enc(cleanTitle(e.title))}&Limit=15").firstOrNull { x -> same(e, x) }
                     } catch (x: CancellationException) {
                         throw x
                     } catch (x: Exception) {
