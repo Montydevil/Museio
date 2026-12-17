@@ -1,0 +1,28 @@
+name: Rename favourites section
+
+on:
+  push:
+    branches: [debug]
+    paths: ['.github/workflows/rename-favourites.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: debug
+      - run: |
+          F=android/app/src/main/java/app/aiomusic/Ui.kt
+          sed -i 's/"Favourites" to favs/"Favourite Albums" to favs/; s/title == "Favourites"/title == "Favourite Albums"/' $F
+          grep -n 'Favourite Albums' $F
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git rm -f .github/workflows/rename-favourites.yml
+          git rm -f --ignore-unmatch tmp/ui_tail.txt
+          git add $F
+          git commit -m 'Home: rename Favourites section to Favourite Albums'
+          git push origin HEAD:debug
