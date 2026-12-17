@@ -55,7 +55,7 @@ fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
             "artists" -> {
                 loading = true
                 try {
-                    artists = ArtistApi.topArtists(vm, 500, 2000)
+                    artists = ArtistApi.favoriteArtists(vm)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -85,8 +85,8 @@ fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
     val albs = favs.filter { needle.isEmpty() || it.title.contains(needle, ignoreCase = true) || it.artist.contains(needle, ignoreCase = true) }
     val title = when (kind) {
         "playlists" -> "Playlists"
-        "artists" -> "Artists"
-        else -> "Favourites"
+        "artists" -> "Favourite Artists"
+        else -> "Favourite Albums"
     }
     val count = when (kind) {
         "playlists" -> pls.size

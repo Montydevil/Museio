@@ -1141,4 +1141,18 @@ class MainVM(app: Application) : AndroidViewModel(app) {
             start(Login(store.server, store.userId, store.token, store.userName))
         }
     }
+
+    fun stopPlayback() {
+        val c = controller
+        c?.stop()
+        c?.clearMediaItems()
+        nowTitle = ""
+        nowArtist = ""
+        nowAlbum = ""
+        nowArt = ""
+        nowId = ""
+        isPlaying = false
+        showNow = false
+        queue = emptyList()
+    }
 }
