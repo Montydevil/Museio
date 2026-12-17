@@ -18,8 +18,8 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaQueueItem
 import com.google.android.gms.cast.MediaSeekOptions
@@ -29,6 +29,7 @@ import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.images.WebImage
+import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,9 +39,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 @androidx.annotation.OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
     private var exo: ExoPlayer? = null
+    private var autoPlayer: AutoPlayer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastArt = "\u0000"
 
@@ -66,7 +68,10 @@ class PlaybackService : MediaSessionService() {
         override fun run() {
             capture(false)
             ticks++
-            if (ticks % 5 == 0) persist()
+            if (ticks % 5 == 0) {
+                persist()
+                savePod()
+            }
             main.postDelayed(this, 1000L)
         }
     }
@@ -74,7 +79,7 @@ class PlaybackService : MediaSessionService() {
     private val listener = object : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) {
             pushWidget(p)
-            if (p === session?.player) {
+            if (p === exo) {
                 if (p.mediaItemCount == 0 && events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                     savedItems = emptyList()
                     savedIndex = 0
@@ -95,6 +100,8 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            autoPlayer?.refresh()
+            updateLayout()
             if (!mirroring || mediaItem == null) return
             if (mediaItem.mediaId == remoteContentId) {
                 extendCastQueue()
@@ -210,11 +217,38 @@ class PlaybackService : MediaSessionService() {
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player)
+        val wrapped = AutoPlayer(player)
+        autoPlayer = wrapped
+        session = MediaLibrarySession.Builder(this, wrapped, AutoLibrary(applicationContext, scope) { seekBy(it) })
             .setSessionActivity(openApp)
             .build()
+        updateLayout()
         initCast()
         main.postDelayed(ticker, 1000L)
+    }
+
+    private fun seekBy(delta: Long) {
+        val p = exo ?: return
+        val d = p.duration
+        val t = (p.currentPosition + delta).coerceAtLeast(0L)
+        p.seekTo(if (d != C.TIME_UNSET) t.coerceAtMost(d) else t)
+    }
+
+    private fun updateLayout() {
+        val pod = exo?.currentMediaItem?.mediaId.orEmpty().startsWith("pod:")
+        session?.setCustomLayout(if (pod) AutoLibrary.podButtons() else ImmutableList.of())
+    }
+
+    private fun savePod() {
+        val p = exo ?: return
+        val id = p.currentMediaItem?.mediaId.orEmpty()
+        if (!id.startsWith("pod:") || !p.isPlaying) return
+        val d = p.duration
+        if (d == C.TIME_UNSET || d <= 0L) return
+        val pos = p.currentPosition
+        val ctx = applicationContext
+        PodcastStore.load(ctx)
+        if (pos >= d - 2000L) PodcastStore.markPlayed(ctx, id) else if (pos >= 3000L) PodcastStore.saveProgress(ctx, id, pos, d)
     }
 
     private fun prefs() = applicationContext.getSharedPreferences("museio_queue", Context.MODE_PRIVATE)
@@ -494,7 +528,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         capture(true)
