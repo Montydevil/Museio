@@ -3,7 +3,11 @@ package app.aiomusic
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 class Store(ctx: Context) {
     private val p = EncryptedSharedPreferences.create(
@@ -31,6 +35,10 @@ class Store(ctx: Context) {
             return d
         }
 
+    init {
+        Net.sync(server, token, deviceId)
+    }
+
     var opus: Boolean
         get() = p.getBoolean("opus", false)
         set(v) { p.edit().putBoolean("opus", v).apply() }
@@ -54,9 +62,34 @@ class Store(ctx: Context) {
             .putString("token", l.token)
             .putString("user", l.userName)
             .apply()
+        Net.sync(l.server, l.token, deviceId)
     }
 
     fun signOut() {
+        val srv = server
+        val tok = token
+        val dev = deviceId
+        if (srv.isNotEmpty() && tok.isNotEmpty()) {
+            Thread {
+                try {
+                    val req = Request.Builder()
+                        .url("$srv/Sessions/Logout")
+                        .header("Authorization", authValue(dev, tok))
+                        .post(ByteArray(0).toRequestBody())
+                        .build()
+                    OkHttpClient.Builder()
+                        .addNetworkInterceptor(Net.guard)
+                        .callTimeout(10, TimeUnit.SECONDS)
+                        .build()
+                        .newCall(req)
+                        .execute()
+                        .close()
+                } catch (e: Exception) {
+                    Logs.w("auth", "Could not log out on the server: ${e.message}")
+                }
+            }.start()
+        }
         p.edit().remove("userId").remove("token").apply()
+        Net.sync(srv, "", dev)
     }
 }

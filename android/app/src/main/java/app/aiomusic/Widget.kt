@@ -30,6 +30,7 @@ data class RecentAlbum(val id: String, val title: String, val artist: String)
 
 object ArtLoader {
     private val client = OkHttpClient.Builder()
+        .addInterceptor(Net.auth)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()

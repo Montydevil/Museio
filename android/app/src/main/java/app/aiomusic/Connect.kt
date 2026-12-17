@@ -2,6 +2,7 @@ package app.aiomusic
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -19,6 +20,7 @@ class VerifyError(msg: String) : IOException(msg)
 
 object Connect {
     private val client = OkHttpClient.Builder()
+        .addNetworkInterceptor(Net.guard)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
@@ -43,10 +45,14 @@ object Connect {
         } catch (e: IllegalArgumentException) {
             throw VerifyError("That is not a valid address")
         }
+        Net.pending = url.toHttpUrlOrNull()
         try {
             client.newCall(req).execute().use { r ->
                 val text = r.body?.string().orEmpty()
                 if (!r.isSuccessful) throw VerifyError("No Jellyfin server found at $url (HTTP ${r.code})")
+                if (req.url.isHttps && !r.request.url.isHttps) {
+                    throw VerifyError("The server tried to switch from HTTPS to plain HTTP, so it was not trusted")
+                }
                 val o = try {
                     JSONObject(text)
                 } catch (e: Exception) {

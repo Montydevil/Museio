@@ -2,7 +2,11 @@ package app.aiomusic
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -13,15 +17,24 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-data class UpdateInfo(val version: String, val apkUrl: String, val notes: String, val sizeBytes: Long = 0L)
+data class UpdateInfo(
+    val version: String,
+    val apkUrl: String,
+    val notes: String,
+    val sizeBytes: Long = 0L,
+    val sha256: String = "",
+)
 
 object Updater {
-    private const val REPO = "Montydevil/aiomusic"
+    private const val REPO = "Montydevil/Museio"
+    private const val RELEASE_ID = "app.museio"
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .followSslRedirects(false)
         .build()
 
     fun installed(ctx: Context): String =
@@ -55,21 +68,27 @@ object Updater {
             val assets = o.optJSONArray("assets")
             var url = ""
             var size = 0L
+            var sha = ""
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
-                    if (a.optString("name").endsWith(".apk")) {
-                        url = a.optString("browser_download_url")
+                    val u = a.optString("browser_download_url")
+                    if (a.optString("name").endsWith(".apk") && u.startsWith("https://github.com/$REPO/releases/download/")) {
+                        url = u
                         size = a.optLong("size")
+                        sha = a.optString("digest").removePrefix("sha256:").takeIf { it.length == 64 }.orEmpty()
                         break
                     }
                 }
             }
-            if (tag.isEmpty() || url.isEmpty()) null else UpdateInfo(tag.trimStart('v', 'V'), url, o.optString("body"), size)
+            if (tag.isEmpty() || url.isEmpty()) null else UpdateInfo(tag.trimStart('v', 'V'), url, o.optString("body"), size, sha)
         }
     }
 
     suspend fun download(ctx: Context, info: UpdateInfo, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+        if (!info.apkUrl.startsWith("https://github.com/$REPO/releases/download/")) {
+            throw IOException("The update is not hosted in the Museio repository")
+        }
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
         val out = File(dir, "museio-${info.version}.apk")
         val part = File(dir, "museio.part")
@@ -98,13 +117,58 @@ object Updater {
                     }
                 }
             }
+            verify(ctx, part, info)
             if (out.exists()) out.delete()
             if (!part.renameTo(out)) throw IOException("Could not save the update")
-            Logs.i("update", "Downloaded update ${info.version}, ${out.length()} bytes")
+            Logs.i("update", "Downloaded and verified update ${info.version}, ${out.length()} bytes")
             out
         } catch (e: Throwable) {
             part.delete()
             throw e
+        }
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun fileSha256(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { s ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = s.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun certFlags(): Int =
+        if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+
+    private fun certs(p: PackageInfo): Set<String> {
+        val sigs: Array<Signature>? = if (Build.VERSION.SDK_INT >= 28) {
+            p.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            p.signatures
+        }
+        return sigs.orEmpty().map { sha256Hex(it.toByteArray()) }.toSet()
+    }
+
+    private fun verify(ctx: Context, apk: File, info: UpdateInfo) {
+        if (info.sha256.isNotEmpty() && !fileSha256(apk).equals(info.sha256, ignoreCase = true)) {
+            throw IOException("The downloaded update does not match its published checksum")
+        }
+        val pm = ctx.packageManager
+        val archive = pm.getPackageArchiveInfo(apk.path, certFlags())
+            ?: throw IOException("The downloaded file is not a valid app package")
+        if (archive.packageName != RELEASE_ID) throw IOException("The downloaded update is for a different app")
+        val have = certs(pm.getPackageInfo(ctx.packageName, certFlags()))
+        val got = certs(archive)
+        if (have.isEmpty() || got.isEmpty() || have != got) {
+            throw IOException("The update is signed with a different key than the installed app, so it was not installed")
         }
     }
 
