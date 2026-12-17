@@ -86,7 +86,7 @@ fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
     val title = when (kind) {
         "playlists" -> "Playlists"
         "artists" -> "Artists"
-        else -> "Favourites"
+        else -> "Favourite Albums"
     }
     val count = when (kind) {
         "playlists" -> pls.size
