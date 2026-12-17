@@ -90,13 +90,13 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
 
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
-        val maxStep = 22f
+        val maxStep = 20f
         while (isActive && active) {
             withFrameNanos { }
             val id = dragId ?: continue
             val info = state.layoutInfo
             val cur = info.visibleItemsInfo.firstOrNull { it.key == id } ?: continue
-            val zone = cur.size * 0.35f
+            val zone = cur.size * 0.4f
             val left = cur.offset + dragDx - info.viewportStartOffset
             val right = info.viewportEndOffset - (cur.offset + dragDx + cur.size)
             val step = when {
@@ -105,8 +105,7 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
                 else -> 0f
             }
             if (step != 0f) {
-                val used = state.scrollBy(step)
-                dragDx += used
+                state.scrollBy(step)
                 checkSwap()
             }
         }
@@ -129,12 +128,19 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
                 fadeOutSpec = null,
                 placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
             )
+            val info = state.layoutInfo
+            val curItem = info.visibleItemsInfo.firstOrNull { it.key == p.id }
+            val clampedDx = if (curItem != null) {
+                val minDx = (info.viewportStartOffset - curItem.offset).toFloat()
+                val maxDx = (info.viewportEndOffset - (curItem.offset + curItem.size)).toFloat()
+                dragDx.coerceIn(minDx, maxDx)
+            } else dragDx
             Box(
                 Modifier
                     .then(place)
                     .zIndex(if (dragging) 1f else 0f)
                     .graphicsLayer {
-                        translationX = if (dragging) dragDx else 0f
+                        translationX = if (dragging) clampedDx else 0f
                         scaleX = scale
                         scaleY = scale
                     }
