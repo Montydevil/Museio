@@ -15,6 +15,8 @@ data class LyricLine(val startMs: Long, val text: String)
 object Lyrics {
     private var dir: File? = null
     private val client = OkHttpClient.Builder()
+        .addInterceptor(Net.auth)
+        .addNetworkInterceptor(Net.guard)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
