@@ -1,0 +1,26 @@
+name: Read Ui tail
+
+on:
+  push:
+    branches: [debug]
+    paths: ['.github/workflows/read-ui.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: debug
+      - run: |
+          mkdir -p tmp
+          tail -n +700 android/app/src/main/java/app/aiomusic/Ui.kt > tmp/ui_tail.txt
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git rm -f .github/workflows/read-ui.yml
+          git add tmp/ui_tail.txt
+          git commit -m 'Extract Ui.kt tail for reading'
+          git push origin HEAD:debug
