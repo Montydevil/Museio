@@ -1,0 +1,150 @@
+fun LibraryScreen(vm: MainVM) {
+    LaunchedEffect(vm.offline) { if (!vm.offline && vm.library.isEmpty()) vm.loadLibrary() }
+    val list = if (vm.offline) vm.dl.albums.map { it.info } else vm.library
+    ScrollbarLazyColumn(Modifier.fillMaxSize()) {
+        item { Text("Library", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
+        item {
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.showSettings = true }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Settings, null, tint = acc)
+                Spacer(Modifier.width(14.dp))
+                Text("Settings", fontSize = 18.sp)
+            }
+            HorizontalDivider()
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.showDownloads = true }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Download, null, tint = acc)
+                Spacer(Modifier.width(14.dp))
+                Text("Downloads", fontSize = 18.sp)
+            }
+            HorizontalDivider()
+            Text(
+                if (vm.offline) "Downloaded albums" else "Albums",
+                fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp),
+            )
+        }
+        items(list) { AlbumRow(it) { vm.openAlbum(it) } }
+        item {
+            if (!vm.offline && !vm.libraryDone) {
+                TextButton(onClick = { vm.loadLibrary() }, modifier = Modifier.padding(8.dp)) {
+                    Text(if (vm.loadingLibrary) "Loading..." else "Load more", color = acc)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PillButton(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = acc),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.width(150.dp).height(46.dp),
+    ) {
+        Icon(icon, null)
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun WideButton(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = acc),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.width(312.dp).height(46.dp),
+    ) {
+        Icon(icon, null)
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
+    val tracks = when (p.info.id) {
+        "mix:reco" -> vm.recommended
+        "mix:global" -> vm.trendGlobal
+        "mix:local" -> vm.trendLocal
+        else -> p.tracks
+    }
+    val note = when (p.info.id) {
+        "mix:reco" -> if (vm.recoLoading) "Building your mix..." else "Play some music and your mix will fill up here."
+        "mix:global" -> if (vm.trendLoading && vm.trendGlobalMsg.isEmpty()) "Loading..." else vm.trendGlobalMsg
+        "mix:local" -> if (vm.trendLoading && vm.trendLocalMsg.isEmpty()) "Loading..." else vm.trendLocalMsg
+        else -> ""
+    }
+    var searching by remember { mutableStateOf(false) }
+    var q by remember { mutableStateOf("") }
+    val applied = rememberApplied(q)
+    val shownTracks = tracks.withIndex().filter { matchesQuery(applied, it.value.title, it.value.artist) }
+    val covers = if (p.info.id.startsWith("mix:")) tracks.map { it.cover }.distinct().take(4) else listOf(p.info.cover)
+    ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { vm.playlist = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = acc) }
+                    Spacer(Modifier.weight(1f))
+                    SearchToggle(searching) { searching = !searching; if (!searching) q = "" }
+                    DownloadAction(vm, p.info.name, p.tracks.map { it.id }) { planForTracks(vm, p.tracks) }
+                }
+                MixCover(covers, 220.dp, 10.dp)
+                Spacer(Modifier.height(16.dp))
+                Text(p.info.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                val countReady = when (p.info.id) {
+                    "mix:reco" -> !vm.recoLoading
+                    "mix:global", "mix:local" -> !vm.trendLoading
+                    else -> vm.playlistLoadingId != p.info.id
+                }
+                Text(if (countReady) "${tracks.size} tracks" else "Loading...", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PillButton("Play", Icons.Filled.PlayArrow) { vm.playList(tracks, 0) }
+                    PillButton("Shuffle", Icons.Filled.Shuffle) {
+                        if (tracks.isNotEmpty()) vm.playList(tracks, tracks.indices.random(), true)
+                    }
+                }
+                if (p.info.id == "mix:reco") {
+                    TextButton(onClick = { vm.loadRecommended(true) }) { Text("Refresh mix", color = acc) }
+                }
+                if (vm.status.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(vm.status, fontSize = 13.sp, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        if (tracks.isEmpty()) {
+            item {
+                Text(
+                    note.ifEmpty { "This playlist is empty." },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+        if (searching) item { DetailSearchField(q, { q = it }, "Search in playlist") }
+    items(shownTracks) { iv ->
+    val i = iv.index
+    val t = iv.value
+            val on = vm.nowId == t.id
+            Row(Modifier.fillMaxWidth().then(trackMenuGesture(vm, t) { vm.playList(tracks, i) }).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
+                    Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
+                        TrackDlMark(vm, t.id)
+                    }
+            }
+            HorizontalDivider(Modifier.padding(start = 16.dp))
+        }
+    }
+}
+
