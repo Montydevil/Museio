@@ -58,15 +58,22 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
 
     fun checkSwap() {
         val id = dragId ?: return
+        val from = order.indexOfFirst { it.id == id }
+        if (from < 0) return
         val info = state.layoutInfo
         val cur = info.visibleItemsInfo.firstOrNull { it.key == id } ?: return
         val center = dragScreenX + cur.size / 2f
-        val target = info.visibleItemsInfo.firstOrNull {
-            it.key != id && center >= it.offset && center <= it.offset + it.size
+
+        val target = info.visibleItemsInfo.firstOrNull { item ->
+            if (item.key == id) return@firstOrNull false
+            val to = order.indexOfFirst { it.id == item.key }
+            if (to < 0) return@firstOrNull false
+            val targetCenter = item.offset + item.size / 2f
+            (to > from && center > targetCenter) || (to < from && center < targetCenter)
         } ?: return
-        val from = order.indexOfFirst { it.id == id }
+
         val to = order.indexOfFirst { it.id == target.key }
-        if (from < 0 || to < 0 || from == to) return
+        if (to < 0 || from == to) return
         val m = order.toMutableList()
         m.add(to, m.removeAt(from))
         order = m
@@ -93,7 +100,7 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         val minSpeed = 8f
-        val maxSpeed = 48f
+        val maxSpeed = 52f
         while (isActive && active) {
             withFrameNanos { }
             val id = dragId ?: continue
@@ -142,14 +149,13 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
                 fadeOutSpec = null,
                 placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
             )
-            val curOffset = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == p.id }?.offset?.toFloat() ?: 0f
-            val translation = if (dragging) (dragScreenX - curOffset) else 0f
             Box(
                 Modifier
                     .then(place)
                     .zIndex(if (dragging) 1f else 0f)
                     .graphicsLayer {
-                        translationX = translation
+                        val curOffset = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == p.id }?.offset?.toFloat() ?: 0f
+                        translationX = if (dragging) (dragScreenX - curOffset) else 0f
                         scaleX = scale
                         scaleY = scale
                     }
