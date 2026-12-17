@@ -17,6 +17,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -72,6 +73,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -452,15 +454,57 @@ fun MiniPlayer(vm: MainVM) {
     val art by rememberArtColors(vm.nowArt)
     val tint by animateColorAsState(art?.base ?: Color(0xFF2C2C2E), tween(600), label = "mini")
     val shape = RoundedCornerShape(22.dp)
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    var cardWidthPx by remember { mutableFloatStateOf(0f) }
+
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+            .onSizeChanged { cardWidthPx = it.width.toFloat() }
+            .graphicsLayer {
+                translationX = offsetX.value
+                val progress = if (cardWidthPx > 0f) (kotlin.math.abs(offsetX.value) / cardWidthPx).coerceIn(0f, 1f) else 0f
+                alpha = 1f - progress * 0.85f
+            }
             .shadow(10.dp, shape)
             .clip(shape)
             .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.90f), tint.copy(alpha = 0.72f))))
             .glass(shape, strength = 0.8f)
             .clickable { vm.showNow = true }
             .pointerInput(Unit) {
-                detectVerticalDragGestures { _, dy -> if (dy < -10f) vm.showNow = true }
+                detectDragGestures(
+                    onDragEnd = {
+                        val limit = if (cardWidthPx > 0f) cardWidthPx * 0.32f else 240f
+                        val cur = offsetX.value
+                        if (kotlin.math.abs(cur) > limit) {
+                            val target = if (cur > 0) (cardWidthPx.takeIf { it > 0 } ?: 1000f) * 1.25f else -(cardWidthPx.takeIf { it > 0 } ?: 1000f) * 1.25f
+                            scope.launch {
+                                offsetX.animateTo(target, tween(180))
+                                vm.stopPlayback()
+                            }
+                        } else {
+                            scope.launch {
+                                offsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            offsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                        }
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (dragAmount.y < -12f && kotlin.math.abs(dragAmount.x) < 8f) {
+                            change.consume()
+                            vm.showNow = true
+                        } else if (kotlin.math.abs(dragAmount.x) > 2f || kotlin.math.abs(offsetX.value) > 0f) {
+                            change.consume()
+                            scope.launch {
+                                offsetX.snapTo(offsetX.value + dragAmount.x)
+                            }
+                        }
+                    }
+                )
             },
     ) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
