@@ -1,0 +1,73 @@
+name: Fix reorder auto-scroll snap
+
+on:
+  push:
+    branches: [debug]
+    paths: ['.github/workflows/fix-reorder-scroll.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: debug
+      - run: |
+          python3 - <<'PY'
+          import re
+
+          def fix_file(path, key_expr):
+              text = open(path, encoding='utf-8').read()
+              
+              # 1. Remove "val used = state.scrollBy(step)\n                dragDx += used"
+              old_scroll = """            if (step != 0f) {
+                val used = state.scrollBy(step)
+                dragDx += used
+                checkSwap()
+            }"""
+              new_scroll = """            if (step != 0f) {
+                state.scrollBy(step)
+                checkSwap()
+            }"""
+              assert old_scroll in text, f"Could not find old_scroll in {path}"
+              text = text.replace(old_scroll, new_scroll)
+
+              # 2. Add clampedDx calculation and use translationX = if (dragging) clampedDx else 0f
+              old_box = """            Box(
+                Modifier
+                    .then(place)
+                    .zIndex(if (dragging) 1f else 0f)
+                    .graphicsLayer {
+                        translationX = if (dragging) dragDx else 0f"""
+              
+              new_box = f"""            val info = state.layoutInfo
+            val curItem = info.visibleItemsInfo.firstOrNull {{ it.key == {key_expr} }}
+            val clampedDx = if (curItem != null) {{
+                val minDx = (info.viewportStartOffset - curItem.offset).toFloat()
+                val maxDx = (info.viewportEndOffset - (curItem.offset + curItem.size)).toFloat()
+                dragDx.coerceIn(minDx, maxDx)
+            }} else dragDx
+            Box(
+                Modifier
+                    .then(place)
+                    .zIndex(if (dragging) 1f else 0f)
+                    .graphicsLayer {{
+                        translationX = if (dragging) clampedDx else 0f"""
+
+              assert old_box in text, f"Could not find old_box in {path}"
+              text = text.replace(old_box, new_box)
+              open(path, 'w', encoding='utf-8').write(text)
+
+          fix_file('android/app/src/main/java/app/aiomusic/PlaylistsRow.kt', 'p.id')
+          fix_file('android/app/src/main/java/app/aiomusic/Podcasts.kt', 'p.feed')
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git rm -f .github/workflows/fix-reorder-scroll.yml
+          git add android/app/src/main/java/app/aiomusic/PlaylistsRow.kt android/app/src/main/java/app/aiomusic/Podcasts.kt
+          git commit -m 'Playlists & Podcasts: fix edge auto-scroll snapping during reorder'
+          git pull --rebase origin debug
+          git push origin HEAD:debug
