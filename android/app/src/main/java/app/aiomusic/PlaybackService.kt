@@ -14,8 +14,11 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaLibraryService
@@ -30,6 +33,7 @@ import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.images.WebImage
 import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +41,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
@@ -192,11 +197,16 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        Net.load(applicationContext)
+        val resolver = object : ResolvingDataSource.Resolver {
+            override fun resolveDataSpec(dataSpec: DataSpec): DataSpec = Net.resolve(dataSpec)
+        }
         val http = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
+            .setAllowCrossProtocolRedirects(false)
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(30000)
-        val sources = DefaultDataSource.Factory(this, http)
+        val sources = DefaultDataSource.Factory(this, ResolvingDataSource.Factory(http, resolver))
+        val artLoader = DataSourceBitmapLoader(MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor()), sources)
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(sources))
             .setAudioAttributes(
@@ -221,6 +231,7 @@ class PlaybackService : MediaLibraryService() {
         autoPlayer = wrapped
         session = MediaLibrarySession.Builder(this, wrapped, AutoLibrary(applicationContext, scope) { seekBy(it) })
             .setSessionActivity(openApp)
+            .setBitmapLoader(artLoader)
             .build()
         updateLayout()
         initCast()
@@ -279,12 +290,12 @@ class PlaybackService : MediaLibraryService() {
             arr.put(
                 JSONObject()
                     .put("id", m.mediaId)
-                    .put("uri", uri)
+                    .put("uri", Net.strip(uri))
                     .put("mime", m.localConfiguration?.mimeType ?: "")
                     .put("title", md.title?.toString() ?: "")
                     .put("artist", md.artist?.toString() ?: "")
                     .put("album", md.albumTitle?.toString() ?: "")
-                    .put("art", md.artworkUri?.toString() ?: ""),
+                    .put("art", Net.strip(md.artworkUri?.toString() ?: "")),
             )
         }
         e.putString("items", arr.toString())
@@ -306,11 +317,11 @@ class PlaybackService : MediaLibraryService() {
                     .setTitle(o.optString("title"))
                     .setArtist(o.optString("artist"))
                     .setAlbumTitle(o.optString("album"))
-                val art = o.optString("art")
+                val art = Net.strip(o.optString("art"))
                 if (art.isNotEmpty()) md.setArtworkUri(Uri.parse(art))
                 val b = MediaItem.Builder()
                     .setMediaId(o.optString("id"))
-                    .setUri(o.getString("uri"))
+                    .setUri(Net.strip(o.getString("uri")))
                     .setMediaMetadata(md.build())
                 val mime = o.optString("mime")
                 if (mime.isNotEmpty()) b.setMimeType(mime)
@@ -327,6 +338,7 @@ class PlaybackService : MediaLibraryService() {
             savedItems = items
             savedIndex = index
             savedPos = pos
+            persist()
             Logs.i("player", "Restored the last queue (${items.size} tracks)")
         } catch (e: Exception) {
             Logs.w("player", "Could not restore the last queue: ${e.message}")
@@ -359,7 +371,7 @@ class PlaybackService : MediaLibraryService() {
         meta.putString(com.google.android.gms.cast.MediaMetadata.KEY_ARTIST, md.artist?.toString().orEmpty())
         meta.putString(com.google.android.gms.cast.MediaMetadata.KEY_ALBUM_TITLE, md.albumTitle?.toString().orEmpty())
         val art = md.artworkUri?.toString().orEmpty()
-        if (art.startsWith("http")) meta.addImage(WebImage(Uri.parse(art)))
+        if (art.startsWith("http")) meta.addImage(WebImage(Uri.parse(Net.keyed(art))))
         val info = MediaInfo.Builder(item.mediaId)
             .setContentUrl(url)
             .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)

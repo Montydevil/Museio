@@ -149,7 +149,7 @@ class AutoLibrary(
             .setIsBrowsable(true)
             .setIsPlayable(false)
             .setMediaType(type)
-        if (!art.isNullOrEmpty()) md.setArtworkUri(Uri.parse(art))
+        if (!art.isNullOrEmpty()) md.setArtworkUri(Uri.parse(Net.keyed(art)))
         if (ex != null) md.setExtras(ex)
         return MediaItem.Builder().setMediaId(id).setMediaMetadata(md.build()).build()
     }
@@ -172,7 +172,7 @@ class AutoLibrary(
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-        if (t.cover.isNotEmpty()) md.setArtworkUri(Uri.parse(t.cover))
+        if (t.cover.isNotEmpty()) md.setArtworkUri(Uri.parse(Net.keyed(t.cover)))
         return MediaItem.Builder().setMediaId(id).setMediaMetadata(md.build()).build()
     }
 

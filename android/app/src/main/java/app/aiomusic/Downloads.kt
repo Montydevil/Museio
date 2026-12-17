@@ -29,6 +29,8 @@ class Downloads(ctx: Context) {
     private val indexFile = File(dir, "index.json")
     private val lock = Mutex()
     private val client = OkHttpClient.Builder()
+        .addInterceptor(Net.auth)
+        .addNetworkInterceptor(Net.guard)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
@@ -68,11 +70,12 @@ class Downloads(ctx: Context) {
                     files[t.getString("id")] = file
                 }
                 if (tracks.isNotEmpty()) {
-                    val info = AlbumLite(o.getString("id"), o.getString("title"), o.getString("artist"), o.getString("year"), o.getString("cover"))
+                    val info = AlbumLite(o.getString("id"), o.getString("title"), o.getString("artist"), o.getString("year"), Net.strip(o.getString("cover")))
                     list.add(DlAlbum(info, tracks))
                 }
             }
             albums = list
+            if (list.isNotEmpty()) save()
             Logs.i("downloads", "Loaded ${list.size} downloaded album(s), ${files.size} track(s)")
         } catch (e: Exception) {
             Logs.e("downloads", "Could not read download index: ${e.message}")
@@ -95,7 +98,7 @@ class Downloads(ctx: Context) {
                 arr.put(
                     JSONObject()
                         .put("id", a.info.id).put("title", a.info.title).put("artist", a.info.artist)
-                        .put("year", a.info.year).put("cover", a.info.cover).put("tracks", ts),
+                        .put("year", a.info.year).put("cover", Net.strip(a.info.cover)).put("tracks", ts),
                 )
             }
             indexFile.writeText(arr.toString())
@@ -143,7 +146,7 @@ class Downloads(ctx: Context) {
         } catch (e: Exception) {
             f.delete()
             Logs.w("downloads", "Cover for ${info.title} not saved: ${e.message}")
-            info.cover
+            Net.strip(info.cover)
         }
     }
 
