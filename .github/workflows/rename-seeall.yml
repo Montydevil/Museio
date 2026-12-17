@@ -1,0 +1,28 @@
+name: Rename see all title
+
+on:
+  push:
+    branches: [debug]
+    paths: ['.github/workflows/rename-seeall.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: debug
+      - run: |
+          F=android/app/src/main/java/app/aiomusic/SeeAll.kt
+          sed -i 's/else -> "Favourites"/else -> "Favourite Albums"/' $F
+          grep -n 'Favourite Albums' $F
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git rm -f .github/workflows/rename-seeall.yml
+          git add $F
+          git commit -m 'See all: rename Favourites title to Favourite Albums'
+          git pull --rebase origin debug
+          git push origin HEAD:debug
