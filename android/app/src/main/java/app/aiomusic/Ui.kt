@@ -1256,47 +1256,6 @@ fun SearchScreen(vm: MainVM) {
 }
 
 @Composable
-fun LibraryScreen(vm: MainVM) {
-    LaunchedEffect(vm.offline) { if (!vm.offline && vm.library.isEmpty()) vm.loadLibrary() }
-    val list = if (vm.offline) vm.dl.albums.map { it.info } else vm.library
-    ScrollbarLazyColumn(Modifier.fillMaxSize()) {
-        item { Text("Library", fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp)) }
-        item {
-            Row(
-                Modifier.fillMaxWidth().clickable { vm.showSettings = true }.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Filled.Settings, null, tint = acc)
-                Spacer(Modifier.width(14.dp))
-                Text("Settings", fontSize = 18.sp)
-            }
-            HorizontalDivider()
-            Row(
-                Modifier.fillMaxWidth().clickable { vm.showDownloads = true }.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Filled.Download, null, tint = acc)
-                Spacer(Modifier.width(14.dp))
-                Text("Downloads", fontSize = 18.sp)
-            }
-            HorizontalDivider()
-            Text(
-                if (vm.offline) "Downloaded albums" else "Albums",
-                fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp),
-            )
-        }
-        items(list) { AlbumRow(it) { vm.openAlbum(it) } }
-        item {
-            if (!vm.offline && !vm.libraryDone) {
-                TextButton(onClick = { vm.loadLibrary() }, modifier = Modifier.padding(8.dp)) {
-                    Text(if (vm.loadingLibrary) "Loading..." else "Load more", color = acc)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun PillButton(label: String, icon: ImageVector, onClick: () -> Unit) {
     Button(
         onClick = onClick,
