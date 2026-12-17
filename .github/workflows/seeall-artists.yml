@@ -1,0 +1,28 @@
+name: See all favourite artists
+
+on:
+  push:
+    branches: [debug]
+    paths: ['.github/workflows/seeall-artists.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: debug
+      - run: |
+          F=android/app/src/main/java/app/aiomusic/SeeAll.kt
+          sed -i 's/ArtistApi.topArtists(vm, 500, 2000)/ArtistApi.favoriteArtists(vm)/; s/"artists" -> "Artists"/"artists" -> "Favourite Artists"/' $F
+          grep -n 'favoriteArtists\|Favourite Artists' $F
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git rm -f .github/workflows/seeall-artists.yml
+          git add $F
+          git commit -m 'See all: show only favourite artists'
+          git pull --rebase origin debug
+          git push origin HEAD:debug
