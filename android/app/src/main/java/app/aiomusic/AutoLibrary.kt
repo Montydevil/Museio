@@ -122,7 +122,7 @@ class AutoLibrary(
         return jc
     }
 
-    private fun <T> lib(block: suspend () -> LibraryResult<T>): ListenableFuture<LibraryResult<T>> {
+    private fun <T : Any> lib(block: suspend () -> LibraryResult<T>): ListenableFuture<LibraryResult<T>> {
         val f = SettableFuture.create<LibraryResult<T>>()
         scope.launch {
             try {
@@ -131,7 +131,7 @@ class AutoLibrary(
                 f.cancel(false)
             } catch (e: Exception) {
                 Logs.w("auto", "Android Auto request failed: ${e.message}")
-                f.set(LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN))
+                f.set(LibraryResult.ofError<T>(LibraryResult.RESULT_ERROR_UNKNOWN))
             }
         }
         return f
@@ -329,7 +329,7 @@ class AutoLibrary(
             else -> null
         }
         return Futures.immediateFuture(
-            if (item != null) LibraryResult.ofItem(item, null) else LibraryResult.ofError(LibraryResult.RESULT_ERROR_NOT_SUPPORTED),
+            if (item != null) LibraryResult.ofItem(item, null) else LibraryResult.ofError<MediaItem>(LibraryResult.RESULT_ERROR_NOT_SUPPORTED),
         )
     }
 
