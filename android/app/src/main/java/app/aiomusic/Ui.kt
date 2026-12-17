@@ -861,7 +861,7 @@ fun HomeScreen(vm: MainVM) {
     val sections = if (vm.offline) {
         listOf("Downloaded" to vm.dl.albums.map { it.info }).filter { it.second.isNotEmpty() }
     } else {
-        listOf("Favourites" to favs).filter { it.second.isNotEmpty() }
+        listOf("Favourite Albums" to favs).filter { it.second.isNotEmpty() }
     }
     val mixes = buildList {
         add(mix("mix:reco", "Recommended for You", vm.recommended))
@@ -958,7 +958,7 @@ fun HomeScreen(vm: MainVM) {
             }
         }
         items(sections) { (title, list) ->
-            if (title == "Favourites") {
+            if (title == "Favourite Albums") {
                 SectionHeader(title, "See all") { SeeAllNav.kind = "favourites" }
             } else {
                 Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 8.dp))
