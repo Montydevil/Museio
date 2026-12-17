@@ -1,0 +1,146 @@
+name: Mini player swipe to dismiss
+
+on:
+  push:
+    branches: [debug]
+    paths: ['.github/workflows/mini-player-swipe.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  swipe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: debug
+      - run: |
+          python3 - <<'PY'
+          # 1. Add stopPlayback to MainVM.kt
+          vm_path = 'android/app/src/main/java/app/aiomusic/MainVM.kt'
+          vm_text = open(vm_path, encoding='utf-8').read()
+          if 'fun stopPlayback()' not in vm_text:
+              idx = vm_text.rfind('}')
+              stop_code = """
+    fun stopPlayback() {
+        val c = controller
+        c?.stop()
+        c?.clearMediaItems()
+        nowTitle = ""
+        nowArtist = ""
+        nowAlbum = ""
+        nowArt = ""
+        nowId = ""
+        isPlaying = false
+        showNow = false
+        queue = emptyList()
+    }
+}
+"""
+              vm_text = vm_text[:idx] + stop_code
+              open(vm_path, 'w', encoding='utf-8').write(vm_text)
+
+          # 2. Update Player.kt
+          p_path = 'android/app/src/main/java/app/aiomusic/Player.kt'
+          p_text = open(p_path, encoding='utf-8').read()
+          
+          # Ensure imports
+          if 'import androidx.compose.foundation.gestures.detectDragGestures' not in p_text:
+              p_text = p_text.replace(
+                  'import androidx.compose.foundation.gestures.detectVerticalDragGestures',
+                  'import androidx.compose.foundation.gestures.detectDragGestures\nimport androidx.compose.foundation.gestures.detectVerticalDragGestures'
+              )
+          if 'import androidx.compose.ui.layout.onSizeChanged' not in p_text:
+              p_text = p_text.replace(
+                  'import androidx.compose.ui.layout.ContentScale',
+                  'import androidx.compose.ui.layout.ContentScale\nimport androidx.compose.ui.layout.onSizeChanged'
+              )
+
+          old_mini = """@Composable
+fun MiniPlayer(vm: MainVM) {
+    val art by rememberArtColors(vm.nowArt)
+    val tint by animateColorAsState(art?.base ?: Color(0xFF2C2C2E), tween(600), label = "mini")
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+            .shadow(10.dp, shape)
+            .clip(shape)
+            .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.90f), tint.copy(alpha = 0.72f))))
+            .glass(shape, strength = 0.8f)
+            .clickable { vm.showNow = true }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures { _, dy -> if (dy < -10f) vm.showNow = true }
+            },
+    ) {"""
+
+          new_mini = """@Composable
+fun MiniPlayer(vm: MainVM) {
+    val art by rememberArtColors(vm.nowArt)
+    val tint by animateColorAsState(art?.base ?: Color(0xFF2C2C2E), tween(600), label = "mini")
+    val shape = RoundedCornerShape(22.dp)
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    var cardWidthPx by remember { mutableFloatStateOf(0f) }
+
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+            .onSizeChanged { cardWidthPx = it.width.toFloat() }
+            .graphicsLayer {
+                translationX = offsetX.value
+                val progress = if (cardWidthPx > 0f) (kotlin.math.abs(offsetX.value) / cardWidthPx).coerceIn(0f, 1f) else 0f
+                alpha = 1f - progress * 0.85f
+            }
+            .shadow(10.dp, shape)
+            .clip(shape)
+            .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.90f), tint.copy(alpha = 0.72f))))
+            .glass(shape, strength = 0.8f)
+            .clickable { vm.showNow = true }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = {
+                        val limit = if (cardWidthPx > 0f) cardWidthPx * 0.32f else 240f
+                        val cur = offsetX.value
+                        if (kotlin.math.abs(cur) > limit) {
+                            val target = if (cur > 0) (cardWidthPx.takeIf { it > 0 } ?: 1000f) * 1.25f else -(cardWidthPx.takeIf { it > 0 } ?: 1000f) * 1.25f
+                            scope.launch {
+                                offsetX.animateTo(target, tween(180))
+                                vm.stopPlayback()
+                            }
+                        } else {
+                            scope.launch {
+                                offsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            offsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                        }
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (dragAmount.y < -12f && kotlin.math.abs(dragAmount.x) < 8f) {
+                            change.consume()
+                            vm.showNow = true
+                        } else if (kotlin.math.abs(dragAmount.x) > 2f || kotlin.math.abs(offsetX.value) > 0f) {
+                            change.consume()
+                            scope.launch {
+                                offsetX.snapTo(offsetX.value + dragAmount.x)
+                            }
+                        }
+                    }
+                )
+            },
+    ) {"""
+
+          assert old_mini in p_text, "Could not find old_mini in Player.kt"
+          p_text = p_text.replace(old_mini, new_mini)
+          open(p_path, 'w', encoding='utf-8').write(p_text)
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git rm -f .github/workflows/mini-player-swipe.yml
+          git add android/app/src/main/java/app/aiomusic/MainVM.kt android/app/src/main/java/app/aiomusic/Player.kt
+          git commit -m 'Player: swipe across mini player to dismiss and stop music'
+          git pull --rebase origin debug
+          git push origin HEAD:debug
