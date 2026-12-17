@@ -53,15 +53,15 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
     var order by remember(ids, uid) { mutableStateOf(PlaylistOrder.apply(ctx, uid, vm.playlists)) }
     var dragId by remember { mutableStateOf<String?>(null) }
     var active by remember { mutableStateOf(false) }
-    var dragDx by remember { mutableFloatStateOf(0f) }
+    var dragScreenX by remember { mutableFloatStateOf(0f) }
     var settle by remember { mutableStateOf<Job?>(null) }
 
     fun checkSwap() {
         val id = dragId ?: return
-        val info = state.layoutInfo.visibleItemsInfo
-        val cur = info.firstOrNull { it.key == id } ?: return
-        val center = cur.offset + dragDx + cur.size / 2f
-        val target = info.firstOrNull {
+        val info = state.layoutInfo
+        val cur = info.visibleItemsInfo.firstOrNull { it.key == id } ?: return
+        val center = dragScreenX + cur.size / 2f
+        val target = info.visibleItemsInfo.firstOrNull {
             it.key != id && center >= it.offset && center <= it.offset + it.size
         } ?: return
         val from = order.indexOfFirst { it.id == id }
@@ -70,40 +70,54 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
         val m = order.toMutableList()
         m.add(to, m.removeAt(from))
         order = m
-        dragDx += (cur.offset - target.offset).toFloat()
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
     fun finish() {
-        if (dragId == null) return
+        val id = dragId ?: return
         active = false
         PlaylistOrder.save(ctx, uid, order.map { it.id })
+        val info = state.layoutInfo
+        val cur = info.visibleItemsInfo.firstOrNull { it.key == id }
+        val targetScreenX = cur?.offset?.toFloat() ?: dragScreenX
         settle = scope.launch {
             animate(
-                initialValue = dragDx,
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
-            ) { v, _ -> dragDx = v }
+                initialValue = dragScreenX,
+                targetValue = targetScreenX,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+            ) { v, _ -> dragScreenX = v }
             dragId = null
         }
     }
 
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
-        val maxStep = 20f
+        val minSpeed = 8f
+        val maxSpeed = 48f
         while (isActive && active) {
             withFrameNanos { }
             val id = dragId ?: continue
             val info = state.layoutInfo
             val cur = info.visibleItemsInfo.firstOrNull { it.key == id } ?: continue
-            val zone = cur.size * 0.4f
-            val left = cur.offset + dragDx - info.viewportStartOffset
-            val right = info.viewportEndOffset - (cur.offset + dragDx + cur.size)
+            val zone = cur.size * 0.75f
+            val vStart = info.viewportStartOffset.toFloat()
+            val vEnd = info.viewportEndOffset.toFloat()
+
+            val leftMargin = dragScreenX - vStart
+            val rightMargin = vEnd - (dragScreenX + cur.size)
+
             val step = when {
-                left < zone -> -maxStep * ((zone - left) / zone).coerceIn(0f, 1f)
-                right < zone -> maxStep * ((zone - right) / zone).coerceIn(0f, 1f)
+                leftMargin < zone -> {
+                    val ratio = ((zone - leftMargin) / zone).coerceIn(0f, 1f)
+                    -(minSpeed + (maxSpeed - minSpeed) * (ratio * ratio))
+                }
+                rightMargin < zone -> {
+                    val ratio = ((zone - rightMargin) / zone).coerceIn(0f, 1f)
+                    minSpeed + (maxSpeed - minSpeed) * (ratio * ratio)
+                }
                 else -> 0f
             }
+
             if (step != 0f) {
                 state.scrollBy(step)
                 checkSwap()
@@ -128,19 +142,14 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
                 fadeOutSpec = null,
                 placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
             )
-            val info = state.layoutInfo
-            val curItem = info.visibleItemsInfo.firstOrNull { it.key == p.id }
-            val clampedDx = if (curItem != null) {
-                val minDx = (info.viewportStartOffset - curItem.offset).toFloat()
-                val maxDx = (info.viewportEndOffset - (curItem.offset + curItem.size)).toFloat()
-                dragDx.coerceIn(minDx, maxDx)
-            } else dragDx
+            val curOffset = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == p.id }?.offset?.toFloat() ?: 0f
+            val translation = if (dragging) (dragScreenX - curOffset) else 0f
             Box(
                 Modifier
                     .then(place)
                     .zIndex(if (dragging) 1f else 0f)
                     .graphicsLayer {
-                        translationX = if (dragging) clampedDx else 0f
+                        translationX = translation
                         scaleX = scale
                         scaleY = scale
                     }
@@ -149,7 +158,8 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
                             onDragStart = {
                                 settle?.cancel()
                                 dragId = p.id
-                                dragDx = 0f
+                                val initial = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == p.id }?.offset?.toFloat() ?: 0f
+                                dragScreenX = initial
                                 active = true
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             },
@@ -157,7 +167,11 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
                             onDragCancel = { finish() },
                             onDrag = { change, amount ->
                                 change.consume()
-                                dragDx += amount.x
+                                val info = state.layoutInfo
+                                val itemSize = info.visibleItemsInfo.firstOrNull { it.key == p.id }?.size?.toFloat() ?: 300f
+                                val minX = info.viewportStartOffset.toFloat()
+                                val maxX = (info.viewportEndOffset - itemSize).coerceAtLeast(minX)
+                                dragScreenX = (dragScreenX + amount.x).coerceIn(minX, maxX)
                                 checkSwap()
                             },
                         )
