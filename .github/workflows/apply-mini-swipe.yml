@@ -24,22 +24,7 @@ jobs:
           vm_text = open(vm_path, encoding='utf-8').read()
           if 'fun stopPlayback()' not in vm_text:
               last_brace = vm_text.rfind('}')
-              vm_text = vm_text[:last_brace] + """
-    fun stopPlayback() {
-        val c = controller
-        c?.stop()
-        c?.clearMediaItems()
-        nowTitle = ""
-        nowArtist = ""
-        nowAlbum = ""
-        nowArt = ""
-        nowId = ""
-        isPlaying = false
-        showNow = false
-        queue = emptyList()
-    }
-}
-"""
+              vm_text = vm_text[:last_brace] + "\n    fun stopPlayback() {\n        val c = controller\n        c?.stop()\n        c?.clearMediaItems()\n        nowTitle = \"\"\n        nowArtist = \"\"\n        nowAlbum = \"\"\n        nowArt = \"\"\n        nowId = \"\"\n        isPlaying = false\n        showNow = false\n        queue = emptyList()\n    }\n}\n"
               open(vm_path, 'w', encoding='utf-8').write(vm_text)
 
           # 2. Player.kt
@@ -57,67 +42,66 @@ jobs:
                   'import androidx.compose.ui.layout.ContentScale\nimport androidx.compose.ui.layout.onSizeChanged'
               )
 
-          # Replace MiniPlayer block up to CompositionLocalProvider
           pattern = r'@Composable\s+fun MiniPlayer\(vm:\s*MainVM\)\s*\{.*?CompositionLocalProvider'
           replacement = """@Composable
-fun MiniPlayer(vm: MainVM) {
-    val art by rememberArtColors(vm.nowArt)
-    val tint by animateColorAsState(art?.base ?: Color(0xFF2C2C2E), tween(600), label = "mini")
-    val shape = RoundedCornerShape(22.dp)
-    val scope = rememberCoroutineScope()
-    val offsetX = remember { Animatable(0f) }
-    var cardWidthPx by remember { mutableFloatStateOf(0f) }
+          fun MiniPlayer(vm: MainVM) {
+              val art by rememberArtColors(vm.nowArt)
+              val tint by animateColorAsState(art?.base ?: Color(0xFF2C2C2E), tween(600), label = "mini")
+              val shape = RoundedCornerShape(22.dp)
+              val scope = rememberCoroutineScope()
+              val offsetX = remember { Animatable(0f) }
+              var cardWidthPx by remember { mutableFloatStateOf(0f) }
 
-    Box(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
-            .onSizeChanged { cardWidthPx = it.width.toFloat() }
-            .graphicsLayer {
-                translationX = offsetX.value
-                val progress = if (cardWidthPx > 0f) (kotlin.math.abs(offsetX.value) / cardWidthPx).coerceIn(0f, 1f) else 0f
-                alpha = 1f - progress * 0.85f
-            }
-            .shadow(10.dp, shape)
-            .clip(shape)
-            .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.90f), tint.copy(alpha = 0.72f))))
-            .glass(shape, strength = 0.8f)
-            .clickable { vm.showNow = true }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragEnd = {
-                        val limit = if (cardWidthPx > 0f) cardWidthPx * 0.32f else 240f
-                        val cur = offsetX.value
-                        if (kotlin.math.abs(cur) > limit) {
-                            val target = if (cur > 0) (cardWidthPx.takeIf { it > 0 } ?: 1000f) * 1.25f else -(cardWidthPx.takeIf { it > 0 } ?: 1000f) * 1.25f
-                            scope.launch {
-                                offsetX.animateTo(target, tween(180))
-                                vm.stopPlayback()
-                            }
-                        } else {
-                            scope.launch {
-                                offsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
-                            }
-                        }
-                    },
-                    onDragCancel = {
-                        scope.launch {
-                            offsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
-                        }
-                    },
-                    onDrag = { change, dragAmount ->
-                        if (dragAmount.y < -12f && kotlin.math.abs(dragAmount.x) < 8f) {
-                            change.consume()
-                            vm.showNow = true
-                        } else if (kotlin.math.abs(dragAmount.x) > 2f || kotlin.math.abs(offsetX.value) > 0f) {
-                            change.consume()
-                            scope.launch {
-                                offsetX.snapTo(offsetX.value + dragAmount.x)
-                            }
-                        }
-                    }
-                )
-            },
-    ) {
-        CompositionLocalProvider"""
+              Box(
+                  Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+                      .onSizeChanged { cardWidthPx = it.width.toFloat() }
+                      .graphicsLayer {
+                          translationX = offsetX.value
+                          val progress = if (cardWidthPx > 0f) (kotlin.math.abs(offsetX.value) / cardWidthPx).coerceIn(0f, 1f) else 0f
+                          alpha = 1f - progress * 0.85f
+                      }
+                      .shadow(10.dp, shape)
+                      .clip(shape)
+                      .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.90f), tint.copy(alpha = 0.72f))))
+                      .glass(shape, strength = 0.8f)
+                      .clickable { vm.showNow = true }
+                      .pointerInput(Unit) {
+                          detectDragGestures(
+                              onDragEnd = {
+                                  val limit = if (cardWidthPx > 0f) cardWidthPx * 0.32f else 240f
+                                  val cur = offsetX.value
+                                  if (kotlin.math.abs(cur) > limit) {
+                                      val target = if (cur > 0) (cardWidthPx.takeIf { it > 0 } ?: 1000f) * 1.25f else -(cardWidthPx.takeIf { it > 0 } ?: 1000f) * 1.25f
+                                      scope.launch {
+                                          offsetX.animateTo(target, tween(180))
+                                          vm.stopPlayback()
+                                      }
+                                  } else {
+                                      scope.launch {
+                                          offsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                                      }
+                                  }
+                              },
+                              onDragCancel = {
+                                  scope.launch {
+                                      offsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                                  }
+                              },
+                              onDrag = { change, dragAmount ->
+                                  if (dragAmount.y < -12f && kotlin.math.abs(dragAmount.x) < 8f) {
+                                      change.consume()
+                                      vm.showNow = true
+                                  } else if (kotlin.math.abs(dragAmount.x) > 2f || kotlin.math.abs(offsetX.value) > 0f) {
+                                      change.consume()
+                                      scope.launch {
+                                          offsetX.snapTo(offsetX.value + dragAmount.x)
+                                      }
+                                  }
+                              }
+                          )
+                      },
+              ) {
+                  CompositionLocalProvider"""
 
           new_p_text, count = re.subn(pattern, replacement, p_text, flags=re.DOTALL)
           if count == 0:
