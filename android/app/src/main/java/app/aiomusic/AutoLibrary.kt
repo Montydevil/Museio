@@ -100,6 +100,8 @@ class AutoLibrary(
         const val SEP = "\u001F"
         const val BACK10 = "app.museio.auto.BACK10"
         const val FWD10 = "app.museio.auto.FWD10"
+        const val SHUFFLE = "app.museio.auto.SHUFFLE"
+        const val REPEAT = "app.museio.auto.REPEAT"
         private const val MAX_ITEMS = 800
         private const val GRID = 2
         private const val LIST = 1
@@ -121,6 +123,31 @@ class AutoLibrary(
                 .setDisplayName("Forward 10s")
                 .setIconResId(R.drawable.ic_auto_fwd10)
                 .setSessionCommand(SessionCommand(FWD10, Bundle.EMPTY))
+                .build(),
+        )
+
+        fun musicButtons(shuffleOn: Boolean, repeat: Int): ImmutableList<CommandButton> = ImmutableList.of(
+            CommandButton.Builder()
+                .setDisplayName(if (shuffleOn) "Shuffle on" else "Shuffle off")
+                .setIconResId(if (shuffleOn) R.drawable.ic_auto_shuffle_on else R.drawable.ic_auto_shuffle_off)
+                .setSessionCommand(SessionCommand(SHUFFLE, Bundle.EMPTY))
+                .build(),
+            CommandButton.Builder()
+                .setDisplayName(
+                    when (repeat) {
+                        Player.REPEAT_MODE_ONE -> "Repeat one"
+                        Player.REPEAT_MODE_ALL -> "Repeat all"
+                        else -> "Repeat off"
+                    },
+                )
+                .setIconResId(
+                    when (repeat) {
+                        Player.REPEAT_MODE_ONE -> R.drawable.ic_auto_repeat_one
+                        Player.REPEAT_MODE_ALL -> R.drawable.ic_auto_repeat_all
+                        else -> R.drawable.ic_auto_repeat_off
+                    },
+                )
+                .setSessionCommand(SessionCommand(REPEAT, Bundle.EMPTY))
                 .build(),
         )
     }
@@ -400,6 +427,8 @@ class AutoLibrary(
         val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
             .add(SessionCommand(BACK10, Bundle.EMPTY))
             .add(SessionCommand(FWD10, Bundle.EMPTY))
+            .add(SessionCommand(SHUFFLE, Bundle.EMPTY))
+            .add(SessionCommand(REPEAT, Bundle.EMPTY))
             .build()
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(cmds).build()
     }
@@ -436,9 +465,16 @@ class AutoLibrary(
         customCommand: SessionCommand,
         args: Bundle,
     ): ListenableFuture<SessionResult> {
+        val p = session.player
         when (customCommand.customAction) {
             BACK10 -> seekBy(-10_000L)
             FWD10 -> seekBy(10_000L)
+            SHUFFLE -> p.shuffleModeEnabled = !p.shuffleModeEnabled
+            REPEAT -> p.repeatMode = when (p.repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
+            }
         }
         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
     }
