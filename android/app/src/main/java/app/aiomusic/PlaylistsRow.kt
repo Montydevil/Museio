@@ -49,8 +49,10 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
     val scope = rememberCoroutineScope()
     val uid = vm.store.userId
     val state = rememberLazyListState()
-    val ids = vm.playlists.map { it.id }
-    var order by remember(ids, uid) { mutableStateOf(PlaylistOrder.apply(ctx, uid, vm.playlists)) }
+    val hidden = HiddenPlaylists.ids(ctx, uid)
+    val shown = vm.playlists.filter { it.id !in hidden }
+    val ids = shown.map { it.id }
+    var order by remember(ids, uid) { mutableStateOf(PlaylistOrder.apply(ctx, uid, shown)) }
     var dragId by remember { mutableStateOf<String?>(null) }
     var active by remember { mutableStateOf(false) }
     var dragScreenX by remember { mutableFloatStateOf(0f) }
