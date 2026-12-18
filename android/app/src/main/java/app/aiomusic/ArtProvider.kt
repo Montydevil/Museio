@@ -59,8 +59,8 @@ class ArtProvider : ContentProvider() {
 
     private fun fetch(url: String, out: File) {
         client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            val body = r.body
             if (!r.isSuccessful) throw FileNotFoundException("HTTP ${r.code}")
+            val body = r.body ?: throw FileNotFoundException("Empty response")
             val tmp = File(out.parentFile, out.name + ".tmp")
             var total = 0L
             body.byteStream().use { input ->
