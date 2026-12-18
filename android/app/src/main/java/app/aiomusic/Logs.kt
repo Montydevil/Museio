@@ -103,7 +103,7 @@ object Logs {
         if (autoVerbose) add("DEBUG", AUTO, msg)
     }
 
-    fun setAutoVerbose(on: Boolean) {
+    fun changeAutoVerbose(on: Boolean) {
         autoVerbose = on
         try {
             val m = File(dir ?: return, "auto_verbose")

@@ -102,7 +102,7 @@ fun LogViewer(vm: MainVM) {
             Text(if (autoTopic) "Android Auto verbose logging" else "Verbose logging", Modifier.weight(1f))
             if (autoTopic) {
                 Switch(
-                    checked = Logs.autoVerbose, onCheckedChange = { Logs.setAutoVerbose(it) },
+                    checked = Logs.autoVerbose, onCheckedChange = { Logs.changeAutoVerbose(it) },
                     colors = SwitchDefaults.colors(checkedTrackColor = acc),
                 )
             } else {
