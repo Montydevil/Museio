@@ -1,15 +1,19 @@
 package app.aiomusic
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService.LibraryParams
@@ -62,6 +66,7 @@ class AutoPlayer(p: Player) : ForwardingPlayer(p) {
     }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 class AutoLibrary(
     private val ctx: Context,
     private val scope: CoroutineScope,
@@ -73,6 +78,9 @@ class AutoLibrary(
 
     @Volatile
     private var current: String? = null
+
+    @Volatile
+    private var screen: String = ROOT
     private var jc: Jelly? = null
     private var jKey = ""
 
@@ -266,18 +274,40 @@ class AutoLibrary(
 
     private suspend fun search(q: String): List<MediaItem> {
         val n = q.trim().lowercase()
-        val cur = current
+        val scr = screen
         val out = ArrayList<MediaItem>()
-        for (h in findTracks(q)) {
-            out.add(trackItem(if (h.pl != null) PLT + h.pl + SEP + h.t.id else TRK + h.t.id, h.t))
+        when {
+            scr.startsWith(PL) -> {
+                val id = scr.removePrefix(PL)
+                tracksOf(id).filter { hit(it, n) }.forEach { out.add(trackItem(PLT + id + SEP + it.id, it)) }
+            }
+            scr.startsWith(PC) -> {
+                episodeList(scr.removePrefix(PC))
+                    .filter { it.mediaMetadata.title?.toString().orEmpty().lowercase().contains(n) }
+                    .forEach { out.add(it) }
+            }
+            scr == PLAYLISTS -> {
+                playlists().filter { it.name.lowercase().contains(n) }.forEach { out.add(playlistFolder(it)) }
+            }
+            scr == PODCASTS -> {
+                PodcastStore.load(ctx)
+                PodcastStore.subs
+                    .filter { it.title.lowercase().contains(n) || it.author.lowercase().contains(n) }
+                    .forEach { out.add(podcastFolder(it)) }
+            }
+            else -> {
+                for (h in findTracks(q)) {
+                    out.add(trackItem(if (h.pl != null) PLT + h.pl + SEP + h.t.id else TRK + h.t.id, h.t))
+                }
+                runCatching { playlists() }.getOrDefault(emptyList())
+                    .filter { it.name.lowercase().contains(n) }
+                    .forEach { out.add(playlistFolder(it)) }
+                PodcastStore.load(ctx)
+                PodcastStore.subs
+                    .filter { it.title.lowercase().contains(n) || it.author.lowercase().contains(n) }
+                    .forEach { out.add(podcastFolder(it)) }
+            }
         }
-        runCatching { playlists() }.getOrDefault(emptyList())
-            .filter { it.id != cur && it.name.lowercase().contains(n) }
-            .forEach { out.add(playlistFolder(it)) }
-        PodcastStore.load(ctx)
-        PodcastStore.subs
-            .filter { it.title.lowercase().contains(n) || it.author.lowercase().contains(n) }
-            .forEach { out.add(podcastFolder(it)) }
         return out
     }
 
@@ -287,6 +317,32 @@ class AutoLibrary(
             .add(SessionCommand(FWD10, Bundle.EMPTY))
             .build()
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(cmds).build()
+    }
+
+    override fun onMediaButtonEvent(
+        session: MediaSession,
+        controllerInfo: MediaSession.ControllerInfo,
+        intent: Intent,
+    ): Boolean {
+        val ev: KeyEvent? = if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+        }
+        if (ev == null || ev.action != KeyEvent.ACTION_DOWN) return false
+        if (!session.player.currentMediaItem?.mediaId.orEmpty().startsWith("pod:")) return false
+        return when (ev.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_STEP_FORWARD -> {
+                seekBy(10_000L)
+                true
+            }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD -> {
+                seekBy(-10_000L)
+                true
+            }
+            else -> false
+        }
     }
 
     override fun onCustomCommand(
@@ -341,6 +397,7 @@ class AutoLibrary(
         pageSize: Int,
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = lib {
+        screen = parentId
         val all: List<MediaItem> = when {
             parentId == ROOT -> {
                 current = null
@@ -369,12 +426,15 @@ class AutoLibrary(
         LibraryResult.ofItemList(slice(all, page, pageSize), params)
     }
 
+    private fun searchKey(q: String) = screen + SEP + q
+
     override fun onSearch(
         session: MediaLibrarySession,
         browser: MediaSession.ControllerInfo,
         query: String,
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<Void>> {
+        val key = searchKey(query)
         scope.launch {
             val r = try {
                 search(query)
@@ -385,7 +445,7 @@ class AutoLibrary(
                 emptyList()
             }
             if (results.size > 5) results.clear()
-            results[query] = r
+            results[key] = r
             main.post { session.notifySearchResultChanged(browser, query, r.size, params) }
         }
         return Futures.immediateFuture(LibraryResult.ofVoid())
@@ -399,7 +459,7 @@ class AutoLibrary(
         pageSize: Int,
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = lib {
-        val r = results[query] ?: search(query)
+        val r = results[searchKey(query)] ?: search(query)
         LibraryResult.ofItemList(slice(r, page, pageSize), params)
     }
 
