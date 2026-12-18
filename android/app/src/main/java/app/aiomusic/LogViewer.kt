@@ -33,6 +33,7 @@ fun LogViewer(vm: MainVM) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var minutes by remember { mutableStateOf(2) }
+    var autoTopic by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var pending by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
@@ -41,7 +42,8 @@ fun LogViewer(vm: MainVM) {
             now = System.currentTimeMillis()
         }
     }
-    val shown = Logs.lines.filter { it.ts >= now - minutes * 60_000L }
+    val tag = if (autoTopic) Logs.AUTO else null
+    val shown = Logs.lines.filter { it.ts >= now - minutes * 60_000L && (tag == null || it.tag == tag) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) {
             try {
@@ -54,7 +56,7 @@ fun LogViewer(vm: MainVM) {
         }
     }
     val listState = rememberLazyListState()
-    LaunchedEffect(shown.size, minutes) {
+    LaunchedEffect(shown.size, minutes, autoTopic) {
         if (shown.isNotEmpty()) listState.scrollToItem(shown.lastIndex)
     }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
@@ -64,38 +66,58 @@ fun LogViewer(vm: MainVM) {
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !autoTopic, onClick = { autoTopic = false }, label = { Text("All logs") })
+            FilterChip(selected = autoTopic, onClick = { autoTopic = true }, label = { Text("Android Auto") })
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = minutes == 2, onClick = { minutes = 2 }, label = { Text("Last 2 minutes") })
             FilterChip(selected = minutes == 20, onClick = { minutes = 20 }, label = { Text("Last 20 minutes") })
         }
         Text(
-            "${shown.size} lines. Copy and Download use the range selected above. The last 20 minutes are kept.",
+            if (autoTopic) {
+                "${shown.size} Android Auto lines. These are Museio's side only: connections, browsing, playback and button commands. Copy and Download use the range selected above."
+            } else {
+                "${shown.size} lines. Copy and Download use the range selected above. The last 20 minutes are kept."
+            },
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(
                 onClick = {
-                    clipboard.setText(AnnotatedString(Logs.text(minutes)))
+                    clipboard.setText(AnnotatedString(Logs.text(minutes, tag)))
                     Toast.makeText(ctx, "Copied the last $minutes minutes", Toast.LENGTH_SHORT).show()
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = acc, contentColor = MaterialTheme.colorScheme.onPrimary),
-            ) { Text("Copy") }
+            ) { Text(if (autoTopic) "Copy Android Auto logs" else "Copy") }
             OutlinedButton(onClick = {
-                pending = Logs.text(minutes)
+                pending = Logs.text(minutes, tag)
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-                save.launch("museio-log-${minutes}min-$stamp.txt")
+                save.launch("museio-${if (autoTopic) "auto-" else ""}log-${minutes}min-$stamp.txt")
             }) { Text("Download") }
             TextButton(onClick = { Logs.clear() }) { Text("Clear", color = MaterialTheme.colorScheme.error) }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Verbose logging", Modifier.weight(1f))
-            Switch(
-                checked = Logs.verbose, onCheckedChange = { vm.toggleVerbose(it) },
-                colors = SwitchDefaults.colors(checkedTrackColor = acc),
-            )
+            Text(if (autoTopic) "Android Auto verbose logging" else "Verbose logging", Modifier.weight(1f))
+            if (autoTopic) {
+                Switch(
+                    checked = Logs.autoVerbose, onCheckedChange = { Logs.setAutoVerbose(it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = acc),
+                )
+            } else {
+                Switch(
+                    checked = Logs.verbose, onCheckedChange = { vm.toggleVerbose(it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = acc),
+                )
+            }
         }
         if (shown.isEmpty()) {
-            Text("No log lines in this range", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
+            Text(
+                if (autoTopic) "No Android Auto lines in this range. Turn on Android Auto verbose logging, then use the car." else "No log lines in this range",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 16.dp),
+            )
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
             items(shown) { l ->

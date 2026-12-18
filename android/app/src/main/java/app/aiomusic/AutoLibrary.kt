@@ -146,43 +146,61 @@ class AutoLibrary(
             "com.android.car.media",
         )
 
-        fun podButtons(): ImmutableList<CommandButton> = ImmutableList.of(
-            CommandButton.Builder()
-                .setDisplayName("Back 10s")
-                .setIconResId(R.drawable.ic_auto_back10)
-                .setSessionCommand(SessionCommand(BACK10, Bundle.EMPTY))
-                .build(),
-            CommandButton.Builder()
-                .setDisplayName("Forward 10s")
-                .setIconResId(R.drawable.ic_auto_fwd10)
-                .setSessionCommand(SessionCommand(FWD10, Bundle.EMPTY))
-                .build(),
-        )
+        fun podButtons(): ImmutableList<CommandButton> {
+            Logs.va("Button layout set: podcast (back 10 s, forward 10 s)")
+            return ImmutableList.of(
+                CommandButton.Builder()
+                    .setDisplayName("Back 10s")
+                    .setIconResId(R.drawable.ic_auto_back10)
+                    .setSessionCommand(SessionCommand(BACK10, Bundle.EMPTY))
+                    .build(),
+                CommandButton.Builder()
+                    .setDisplayName("Forward 10s")
+                    .setIconResId(R.drawable.ic_auto_fwd10)
+                    .setSessionCommand(SessionCommand(FWD10, Bundle.EMPTY))
+                    .build(),
+            )
+        }
 
-        fun musicButtons(shuffleOn: Boolean, repeat: Int): ImmutableList<CommandButton> = ImmutableList.of(
-            CommandButton.Builder()
-                .setDisplayName(if (shuffleOn) "Shuffle on" else "Shuffle off")
-                .setIconResId(if (shuffleOn) R.drawable.ic_auto_shuffle_on else R.drawable.ic_auto_shuffle_off)
-                .setSessionCommand(SessionCommand(SHUFFLE, Bundle.EMPTY))
-                .build(),
-            CommandButton.Builder()
-                .setDisplayName(
-                    when (repeat) {
-                        Player.REPEAT_MODE_ONE -> "Repeat one"
-                        Player.REPEAT_MODE_ALL -> "Repeat all"
-                        else -> "Repeat off"
-                    },
-                )
-                .setIconResId(
-                    when (repeat) {
-                        Player.REPEAT_MODE_ONE -> R.drawable.ic_auto_repeat_one
-                        Player.REPEAT_MODE_ALL -> R.drawable.ic_auto_repeat_all
-                        else -> R.drawable.ic_auto_repeat_off
-                    },
-                )
-                .setSessionCommand(SessionCommand(REPEAT, Bundle.EMPTY))
-                .build(),
-        )
+        fun musicButtons(shuffleOn: Boolean, repeat: Int): ImmutableList<CommandButton> {
+            Logs.va("Button layout set: music (shuffle=$shuffleOn, repeat=$repeat)")
+            return ImmutableList.of(
+                CommandButton.Builder()
+                    .setDisplayName(if (shuffleOn) "Shuffle on" else "Shuffle off")
+                    .setIconResId(if (shuffleOn) R.drawable.ic_auto_shuffle_on else R.drawable.ic_auto_shuffle_off)
+                    .setSessionCommand(SessionCommand(SHUFFLE, Bundle.EMPTY))
+                    .build(),
+                CommandButton.Builder()
+                    .setDisplayName(
+                        when (repeat) {
+                            Player.REPEAT_MODE_ONE -> "Repeat one"
+                            Player.REPEAT_MODE_ALL -> "Repeat all"
+                            else -> "Repeat off"
+                        },
+                    )
+                    .setIconResId(
+                        when (repeat) {
+                            Player.REPEAT_MODE_ONE -> R.drawable.ic_auto_repeat_one
+                            Player.REPEAT_MODE_ALL -> R.drawable.ic_auto_repeat_all
+                            else -> R.drawable.ic_auto_repeat_off
+                        },
+                    )
+                    .setSessionCommand(SessionCommand(REPEAT, Bundle.EMPTY))
+                    .build(),
+            )
+        }
+    }
+
+    private fun kindOf(id: String) = when {
+        id == ROOT -> "root"
+        id == PLAYLISTS -> "playlists tab"
+        id == PODCASTS -> "podcasts tab"
+        id.startsWith(MIX) || id.startsWith(PLM) -> "discover list"
+        id.startsWith(PLT) || id.startsWith(PL) -> "playlist"
+        id.startsWith(PCE) -> "podcast episode"
+        id.startsWith(PC) -> "podcast"
+        id.startsWith(TRK) -> "track"
+        else -> "other"
     }
 
     private fun isOwn(c: MediaSession.ControllerInfo) = c.uid == Process.myUid()
@@ -243,7 +261,7 @@ class AutoLibrary(
             } catch (e: CancellationException) {
                 f.cancel(false)
             } catch (e: Exception) {
-                Logs.w("auto", "Android Auto request failed: ${e.message}")
+                Logs.w(Logs.AUTO, "Android Auto request failed: ${e.message}")
                 f.set(LibraryResult.ofError<T>(LibraryResult.RESULT_ERROR_UNKNOWN))
             }
         }
@@ -500,9 +518,10 @@ class AutoLibrary(
 
     override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
         if (!allowed(controller)) {
-            Logs.w("auto", "Refused a media connection from ${controller.packageName}")
+            Logs.w(Logs.AUTO, "Refused a media connection from ${controller.packageName}")
             return MediaSession.ConnectionResult.reject()
         }
+        Logs.va("Connection accepted from ${controller.packageName}")
         val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
             .add(SessionCommand(BACK10, Bundle.EMPTY))
             .add(SessionCommand(FWD10, Bundle.EMPTY))
@@ -527,10 +546,12 @@ class AutoLibrary(
         if (!session.player.currentMediaItem?.mediaId.orEmpty().startsWith("pod:")) return false
         return when (ev.keyCode) {
             KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_STEP_FORWARD -> {
+                Logs.va("Media key during podcast: forward 10 s")
                 seekBy(10_000L)
                 true
             }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD -> {
+                Logs.va("Media key during podcast: back 10 s")
                 seekBy(-10_000L)
                 true
             }
@@ -545,6 +566,7 @@ class AutoLibrary(
         args: Bundle,
     ): ListenableFuture<SessionResult> {
         val p = session.player
+        Logs.va("Button command from ${controller.packageName}: ${customCommand.customAction.substringAfterLast('.')}")
         when (customCommand.customAction) {
             BACK10 -> seekBy(-10_000L)
             FWD10 -> seekBy(10_000L)
@@ -563,6 +585,7 @@ class AutoLibrary(
         browser: MediaSession.ControllerInfo,
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<MediaItem>> {
+        Logs.va("Library root requested by ${browser.packageName}")
         val root = folder(ROOT, "Museio", null, null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, null)
         val ex = Bundle().apply {
             putBoolean(K_SUPPORTED, true)
@@ -598,6 +621,7 @@ class AutoLibrary(
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = lib {
         screen = parentId
+        val t0 = System.currentTimeMillis()
         val all: List<MediaItem> = when {
             parentId == ROOT -> {
                 current = null
@@ -628,6 +652,7 @@ class AutoLibrary(
             }
             else -> emptyList()
         }
+        Logs.va("Browse ${kindOf(parentId)}: ${all.size} items in ${System.currentTimeMillis() - t0} ms")
         LibraryResult.ofItemList(slice(all, page, pageSize), params)
     }
 
@@ -640,15 +665,18 @@ class AutoLibrary(
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<Void>> {
         val key = searchKey(query)
+        val where = kindOf(screen)
         scope.launch {
+            val t0 = System.currentTimeMillis()
             val r = try {
                 search(query)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Logs.w("auto", "Search failed: ${e.message}")
+                Logs.w(Logs.AUTO, "Search failed: ${e.message}")
                 emptyList()
             }
+            Logs.va("Search in $where: ${r.size} results in ${System.currentTimeMillis() - t0} ms")
             if (results.size > 5) results.clear()
             results[key] = r
             main.post { session.notifySearchResultChanged(browser, query, r.size, params) }
@@ -674,6 +702,7 @@ class AutoLibrary(
         mediaItems: MutableList<MediaItem>,
     ): ListenableFuture<MutableList<MediaItem>> {
         if (isOwn(controller)) return Futures.immediateFuture(mediaItems)
+        Logs.va("Add items request from ${controller.packageName}")
         val f = SettableFuture.create<MutableList<MediaItem>>()
         scope.launch {
             try {
@@ -681,7 +710,7 @@ class AutoLibrary(
             } catch (e: CancellationException) {
                 f.cancel(false)
             } catch (e: Exception) {
-                Logs.w("auto", "Could not add items: ${e.message}")
+                Logs.w(Logs.AUTO, "Could not add items: ${e.message}")
                 f.setException(e)
             }
         }
@@ -698,6 +727,7 @@ class AutoLibrary(
         if (isOwn(controller) && mediaItems.all { it.localConfiguration != null }) {
             return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs))
         }
+        Logs.va("Play request from ${controller.packageName}")
         val f = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
         scope.launch {
             try {
@@ -705,7 +735,7 @@ class AutoLibrary(
             } catch (e: CancellationException) {
                 f.cancel(false)
             } catch (e: Exception) {
-                Logs.w("auto", "Could not start playback: ${e.message}")
+                Logs.w(Logs.AUTO, "Could not start playback: ${e.message}")
                 f.setException(e)
             }
         }
@@ -723,6 +753,7 @@ class AutoLibrary(
             val p = PodcastStore.subs.firstOrNull { it.feed == feed } ?: throw IllegalStateException("Not a subscribed podcast")
             val ep = PodcastApi.episodes(feed, p.art).firstOrNull { it.id == epId } ?: throw IllegalStateException("Episode not found")
             val saved = if (PodcastStore.isPlayed(epId)) 0L else PodcastStore.progress[epId]?.first ?: 0L
+            Logs.va("Resolved podcast episode, resuming at ${saved / 1000} s")
             return MediaSession.MediaItemsWithStartPosition(listOf(episodePlayable(p, ep)), 0, saved)
         }
         val j = jelly() ?: throw IllegalStateException("Not signed in")
@@ -751,6 +782,8 @@ class AutoLibrary(
             else -> throw UnsupportedOperationException(id)
         }
         if (tracks.isEmpty()) throw IllegalStateException("Nothing to play")
+        val what = if (kindOf(id) == "other" && q != null) "voice search" else kindOf(id)
+        Logs.va("Resolved $what: ${tracks.size} tracks, starting at ${idx + 1}")
         val dl = Downloads(ctx)
         return MediaSession.MediaItemsWithStartPosition(tracks.map { playable(it, j, dl) }, idx, C.TIME_UNSET)
     }

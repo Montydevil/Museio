@@ -44,7 +44,10 @@ class ArtProvider : ContentProvider() {
         val raw = uri.getQueryParameter("u") ?: throw FileNotFoundException()
         Net.load(ctx)
         val url = raw.toHttpUrlOrNull() ?: throw FileNotFoundException()
-        if (!Net.isServer(url) || !url.encodedPath.contains("/Images/")) throw FileNotFoundException()
+        if (!Net.isServer(url) || !url.encodedPath.contains("/Images/")) {
+            Logs.w(Logs.AUTO, "Refused an artwork request that is not a server image")
+            throw FileNotFoundException()
+        }
         val clean = Net.strip(raw)
         val dir = File(ctx.cacheDir, "autoart")
         dir.mkdirs()
@@ -52,7 +55,16 @@ class ArtProvider : ContentProvider() {
         if (!f.exists() || f.length() == 0L) {
             val files = dir.listFiles()
             if (files != null && files.size > 400) files.forEach { it.delete() }
-            fetch(clean, f)
+            val t0 = System.currentTimeMillis()
+            try {
+                fetch(clean, f)
+            } catch (e: Exception) {
+                Logs.w(Logs.AUTO, "Artwork fetch failed: ${e.message}")
+                throw e
+            }
+            Logs.va("Artwork fetched in ${System.currentTimeMillis() - t0} ms")
+        } else {
+            Logs.va("Artwork served from cache")
         }
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
     }
