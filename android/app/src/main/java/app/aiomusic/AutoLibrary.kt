@@ -92,6 +92,8 @@ class AutoLibrary(
         const val PODCASTS = "podcasts"
         const val PL = "pl:"
         const val PLT = "plt:"
+        const val PLM = "plm:"
+        const val MIX = "mix:"
         const val TRK = "trk:"
         const val PC = "pc:"
         const val PCE = "pce:"
@@ -101,9 +103,12 @@ class AutoLibrary(
         private const val MAX_ITEMS = 800
         private const val GRID = 2
         private const val LIST = 1
+        private const val GROUP_DISCOVER = "Discover"
+        private const val GROUP_MINE = "My playlists"
         private const val K_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED"
         private const val K_BROWSABLE = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
         private const val K_PLAYABLE = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
+        private const val K_GROUP = "android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT"
         private const val K_SEARCH = "android.media.browse.SEARCH_SUPPORTED"
 
         fun podButtons(): ImmutableList<CommandButton> = ImmutableList.of(
@@ -145,9 +150,10 @@ class AutoLibrary(
         return f
     }
 
-    private fun hints(browsable: Int, playable: Int) = Bundle().apply {
+    private fun hints(browsable: Int, playable: Int, group: String? = null) = Bundle().apply {
         putInt(K_BROWSABLE, browsable)
         putInt(K_PLAYABLE, playable)
+        if (group != null) putString(K_GROUP, group)
     }
 
     private fun folder(id: String, title: String, sub: String?, art: String?, type: Int, ex: Bundle?): MediaItem {
@@ -167,7 +173,10 @@ class AutoLibrary(
     private fun tabPodcasts() = folder(PODCASTS, "Podcasts", null, null, MediaMetadata.MEDIA_TYPE_FOLDER_PODCASTS, hints(GRID, LIST))
 
     private fun playlistFolder(p: PlaylistLite) =
-        folder(PL + p.id, p.name, "${p.count} songs", p.cover, MediaMetadata.MEDIA_TYPE_PLAYLIST, hints(LIST, LIST))
+        folder(PL + p.id, p.name, "${p.count} songs", p.cover, MediaMetadata.MEDIA_TYPE_PLAYLIST, hints(LIST, LIST, GROUP_MINE))
+
+    private fun mixFolder(def: Pair<String, String>) =
+        folder(def.first, def.second, null, null, MediaMetadata.MEDIA_TYPE_PLAYLIST, hints(LIST, LIST, GROUP_DISCOVER))
 
     private fun podcastFolder(p: Podcast) =
         folder(PC + p.feed, p.title, p.author, p.art, MediaMetadata.MEDIA_TYPE_PODCAST, hints(LIST, LIST))
@@ -237,6 +246,77 @@ class AutoLibrary(
         }
     }
 
+    private suspend fun visiblePlaylists(): List<PlaylistLite> {
+        val hidden = HiddenPlaylists.ids(ctx, store.userId)
+        return playlists().filter { it.id !in hidden }
+    }
+
+    private fun mixDefs(): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        out.add(Pair(MIX + "reco", "Recommended Mix"))
+        out.add(Pair(MIX + "global", "Trending Global"))
+        for (code in LocalPrefs.countries(ctx)) {
+            out.add(Pair(MIX + "c_" + code.lowercase(), "Trending " + code.uppercase()))
+        }
+        return out
+    }
+
+    private fun today(): Long = System.currentTimeMillis() / 86_400_000L
+
+    private fun localTracks(dl: Downloads): List<TrackLite> =
+        dl.albums.mapNotNull { dl.asFull(it.info.id) }.flatMap { f ->
+            f.tracks.filter { dl.files.containsKey(it.id) }.map { t ->
+                TrackLite(t.id, t.title, t.artist, f.info.title, f.info.id, f.info.cover, t.lengthMs, emptyList(), emptyList())
+            }
+        }
+
+    private suspend fun recommendedTracks(): List<TrackLite> {
+        val key = "reco_" + LocalPrefs.user(ctx)
+        val day = today()
+        val heard = Taste.load(ctx).values
+        val saved = LocalPrefs.ids(ctx, key, day)
+        if (store.offline) {
+            val local = localTracks(Downloads(ctx))
+            val byId = local.associateBy { it.id }
+            val fromSaved = saved?.mapNotNull { byId[it] }.orEmpty()
+            return if (fromSaved.size >= 5) fromSaved else Recommender.offline(local, heard, day)
+        }
+        val j = jelly() ?: return emptyList()
+        var list = if (saved != null) Recommender.byIds(j, saved) else emptyList()
+        if (list.size < 5) {
+            list = Recommender.online(j, heard, day)
+            LocalPrefs.saveIds(ctx, key, day, list.map { it.id })
+        }
+        return list
+    }
+
+    private suspend fun trendTracks(key: String): List<TrackLite> {
+        val day = today()
+        var saved = LocalPrefs.chart(ctx, key)
+        val old = saved
+        val stale = old == null || old.entries.isEmpty() || System.currentTimeMillis() - old.at > 20 * 3_600_000L
+        if (!store.offline && stale) {
+            val fresh = if (key == "global") Charts.global() else Charts.country(key.removePrefix("c_"))
+            LocalPrefs.saveChart(ctx, key, fresh)
+            LocalPrefs.clearIds(ctx, "m_$key")
+            saved = LocalPrefs.chart(ctx, key)
+        }
+        val entries = saved?.entries
+        if (entries.isNullOrEmpty()) return emptyList()
+        if (store.offline) return Charts.matchLocal(entries, localTracks(Downloads(ctx)))
+        val j = jelly() ?: return emptyList()
+        val ids = LocalPrefs.ids(ctx, "m_$key", day)
+        if (!ids.isNullOrEmpty()) return Recommender.byIds(j, ids)
+        val m = Charts.matchLibrary(j, entries)
+        if (m.isNotEmpty()) LocalPrefs.saveIds(ctx, "m_$key", day, m.map { it.id })
+        return m
+    }
+
+    private suspend fun mixTracks(id: String): List<TrackLite> {
+        val k = id.removePrefix(MIX)
+        return if (k == "reco") recommendedTracks() else trendTracks(k)
+    }
+
     private suspend fun tracksOf(id: String): List<TrackLite> {
         val j = jelly() ?: return emptyList()
         if (!store.offline) return j.playlistTracks(id)
@@ -277,6 +357,9 @@ class AutoLibrary(
         val scr = screen
         val out = ArrayList<MediaItem>()
         when {
+            scr.startsWith(MIX) -> {
+                mixTracks(scr).filter { hit(it, n) }.forEach { out.add(trackItem(PLM + scr + SEP + it.id, it)) }
+            }
             scr.startsWith(PL) -> {
                 val id = scr.removePrefix(PL)
                 tracksOf(id).filter { hit(it, n) }.forEach { out.add(trackItem(PLT + id + SEP + it.id, it)) }
@@ -287,7 +370,8 @@ class AutoLibrary(
                     .forEach { out.add(it) }
             }
             scr == PLAYLISTS -> {
-                playlists().filter { it.name.lowercase().contains(n) }.forEach { out.add(playlistFolder(it)) }
+                mixDefs().filter { it.second.lowercase().contains(n) }.forEach { out.add(mixFolder(it)) }
+                visiblePlaylists().filter { it.name.lowercase().contains(n) }.forEach { out.add(playlistFolder(it)) }
             }
             scr == PODCASTS -> {
                 PodcastStore.load(ctx)
@@ -299,7 +383,8 @@ class AutoLibrary(
                 for (h in findTracks(q)) {
                     out.add(trackItem(if (h.pl != null) PLT + h.pl + SEP + h.t.id else TRK + h.t.id, h.t))
                 }
-                runCatching { playlists() }.getOrDefault(emptyList())
+                mixDefs().filter { it.second.lowercase().contains(n) }.forEach { out.add(mixFolder(it)) }
+                runCatching { visiblePlaylists() }.getOrDefault(emptyList())
                     .filter { it.name.lowercase().contains(n) }
                     .forEach { out.add(playlistFolder(it)) }
                 PodcastStore.load(ctx)
@@ -405,12 +490,17 @@ class AutoLibrary(
             }
             parentId == PLAYLISTS -> {
                 current = null
-                playlists().map { playlistFolder(it) }
+                val mine = visiblePlaylists().map { playlistFolder(it) }
+                mixDefs().map { mixFolder(it) } + mine
             }
             parentId == PODCASTS -> {
                 current = null
                 PodcastStore.load(ctx)
                 PodcastStore.subs.toList().map { podcastFolder(it) }
+            }
+            parentId.startsWith(MIX) -> {
+                current = null
+                mixTracks(parentId).map { trackItem(PLM + parentId + SEP + it.id, it) }
             }
             parentId.startsWith(PL) -> {
                 val id = parentId.removePrefix(PL)
@@ -505,6 +595,12 @@ class AutoLibrary(
         var idx = 0
         val tracks: List<TrackLite>
         when {
+            id.startsWith(PLM) -> {
+                val parts = id.removePrefix(PLM).split(SEP, limit = 2)
+                tracks = mixTracks(parts[0])
+                idx = tracks.indexOfFirst { it.id == parts.getOrElse(1) { "" } }.coerceAtLeast(0)
+            }
+            id.startsWith(MIX) -> tracks = mixTracks(id)
             id.startsWith(PLT) -> {
                 val parts = id.removePrefix(PLT).split(SEP, limit = 2)
                 tracks = tracksOf(parts[0])
