@@ -1,5 +1,6 @@
 package app.aiomusic
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,6 +16,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -41,6 +45,21 @@ private suspend fun safeTracks(block: suspend () -> List<TrackLite>): List<Track
         Logs.w("seeall", "Could not load tracks: ${e.message}")
         emptyList()
     }
+
+@Composable
+private fun WideIconButton(icon: ImageVector, desc: String, tint: Color, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .padding(start = 4.dp)
+            .height(56.dp)
+            .width(72.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, desc, tint = tint)
+    }
+}
 
 @Composable
 fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
@@ -121,13 +140,11 @@ fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
                 modifier = Modifier.weight(1f),
             )
             if (kind == "playlists") {
-                IconButton(onClick = { editing = !editing }) {
-                    Icon(
-                        if (editing) Icons.Filled.Close else Icons.Filled.Delete,
-                        if (editing) "Done" else "Hide playlists",
-                        tint = acc,
-                    )
-                }
+                WideIconButton(
+                    if (editing) Icons.Filled.Close else Icons.Filled.Delete,
+                    if (editing) "Done" else "Hide playlists",
+                    acc,
+                ) { editing = !editing }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -193,9 +210,7 @@ fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { SearchPlaylistRow(p) { vm.openPlaylist(p) } }
                         if (editing) {
-                            IconButton(onClick = { toHide = p }) {
-                                Icon(Icons.Filled.Delete, "Hide ${p.name}", tint = MaterialTheme.colorScheme.error)
-                            }
+                            WideIconButton(Icons.Filled.Delete, "Hide ${p.name}", MaterialTheme.colorScheme.error) { toHide = p }
                         }
                     }
                 }

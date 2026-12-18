@@ -82,6 +82,8 @@ object Rank {
 
 object SearchEngine {
     private val client = OkHttpClient.Builder()
+        .addInterceptor(Net.auth)
+        .addNetworkInterceptor(Net.guard)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -96,7 +98,7 @@ object SearchEngine {
                 (0 until arr.length()).map {
                     val o = arr.getJSONObject(it)
                     val id = o.getString("Id")
-                    ArtistLite(id, o.optString("Name"), "$server/Items/$id/Images/Primary?maxHeight=640&quality=90&api_key=$token")
+                    ArtistLite(id, o.optString("Name"), "$server/Items/$id/Images/Primary?maxHeight=640&quality=90")
                 }
             }
         }
