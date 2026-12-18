@@ -2,11 +2,14 @@ package app.aiomusic
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.view.KeyEvent
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -29,6 +32,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 
@@ -113,6 +117,35 @@ class AutoLibrary(
         private const val K_GROUP = "android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT"
         private const val K_SEARCH = "android.media.browse.SEARCH_SUPPORTED"
 
+        private val AA_KEYS = setOf(
+            "1975b2f17177bc89a5dff31f9e64a6cae281a53dc1d1d59b1d147fe1c82afa00",
+            "70811a3eacfd2e83e18da9bfede52df16ce91f2e69a44d21f18ab66991130771",
+            "ac81142dab3cb535e555c31b1743d5ca4f7c796eb6f81036a38f4084ff16669d",
+            "fdb00c43dbde8b51cb312aa81d3b5fa17713adb94b28f598d77f8eb89daceedf",
+        )
+
+        private val ALLOWED: Map<String, Set<String>> = mapOf(
+            "com.google.android.projection.gearhead" to AA_KEYS,
+            "com.google.android.autosimulator" to setOf(
+                "1975b2f17177bc89a5dff31f9e64a6cae281a53dc1d1d59b1d147fe1c82afa00",
+            ),
+            "com.google.android.googlequicksearchbox" to setOf(
+                "1975b2f17177bc89a5dff31f9e64a6cae281a53dc1d1d59b1d147fe1c82afa00",
+                "f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83",
+            ),
+            "com.google.android.carassistant" to setOf(
+                "17e28111062f97a860797a83705bf82c7cc02935566d4622bc4ecfee1bebf815",
+                "74b6fbf710e8d90d44d340125889b42306a62c4379d0e5a66220e3a68abf90e2",
+            ),
+        )
+
+        private val SYSTEM_PKGS = setOf(
+            "android",
+            "com.android.systemui",
+            "com.android.bluetooth",
+            "com.android.car.media",
+        )
+
         fun podButtons(): ImmutableList<CommandButton> = ImmutableList.of(
             CommandButton.Builder()
                 .setDisplayName("Back 10s")
@@ -150,6 +183,46 @@ class AutoLibrary(
                 .setSessionCommand(SessionCommand(REPEAT, Bundle.EMPTY))
                 .build(),
         )
+    }
+
+    private fun isOwn(c: MediaSession.ControllerInfo) = c.uid == Process.myUid()
+
+    private fun certDigests(pkg: String): Set<String> {
+        val sigs = try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                val si = ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+                    ?: return emptySet()
+                si.apkContentsSigners.toList()
+            } else {
+                @Suppress("DEPRECATION")
+                val s = ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures
+                s?.toList().orEmpty()
+            }
+        } catch (e: Exception) {
+            return emptySet()
+        }
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.map { s -> md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
+    }
+
+    private fun isSystemApp(pkg: String): Boolean {
+        if (pkg in SYSTEM_PKGS) return true
+        return try {
+            (ctx.packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun allowed(c: MediaSession.ControllerInfo): Boolean {
+        if (isOwn(c)) return true
+        val pkg = c.packageName
+        val owned = ctx.packageManager.getPackagesForUid(c.uid)?.contains(pkg) == true
+        if (!owned) return false
+        if (c.uid < Process.FIRST_APPLICATION_UID) return true
+        val known = ALLOWED[pkg]
+        if (known != null) return certDigests(pkg).any { it in known }
+        return c.isTrusted && isSystemApp(pkg)
     }
 
     private fun jelly(): Jelly? {
@@ -190,7 +263,8 @@ class AutoLibrary(
             .setIsBrowsable(true)
             .setIsPlayable(false)
             .setMediaType(type)
-        if (!art.isNullOrEmpty()) md.setArtworkUri(Uri.parse(Net.keyed(art)))
+        val au = if (!art.isNullOrEmpty()) ArtProvider.uri(ctx, art) else null
+        if (au != null) md.setArtworkUri(au)
         if (ex != null) md.setExtras(ex)
         return MediaItem.Builder().setMediaId(id).setMediaMetadata(md.build()).build()
     }
@@ -216,7 +290,8 @@ class AutoLibrary(
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-        if (t.cover.isNotEmpty()) md.setArtworkUri(Uri.parse(Net.keyed(t.cover)))
+        val au = if (t.cover.isNotEmpty()) ArtProvider.uri(ctx, t.cover) else null
+        if (au != null) md.setArtworkUri(au)
         return MediaItem.Builder().setMediaId(id).setMediaMetadata(md.build()).build()
     }
 
@@ -424,6 +499,10 @@ class AutoLibrary(
     }
 
     override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+        if (!allowed(controller)) {
+            Logs.w("auto", "Refused a media connection from ${controller.packageName}")
+            return MediaSession.ConnectionResult.reject()
+        }
         val cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
             .add(SessionCommand(BACK10, Bundle.EMPTY))
             .add(SessionCommand(FWD10, Bundle.EMPTY))
@@ -589,6 +668,26 @@ class AutoLibrary(
         LibraryResult.ofItemList(slice(r, page, pageSize), params)
     }
 
+    override fun onAddMediaItems(
+        mediaSession: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        mediaItems: MutableList<MediaItem>,
+    ): ListenableFuture<MutableList<MediaItem>> {
+        if (isOwn(controller)) return Futures.immediateFuture(mediaItems)
+        val f = SettableFuture.create<MutableList<MediaItem>>()
+        scope.launch {
+            try {
+                f.set(resolve(mediaItems, 0).mediaItems.toMutableList())
+            } catch (e: CancellationException) {
+                f.cancel(false)
+            } catch (e: Exception) {
+                Logs.w("auto", "Could not add items: ${e.message}")
+                f.setException(e)
+            }
+        }
+        return f
+    }
+
     override fun onSetMediaItems(
         mediaSession: MediaSession,
         controller: MediaSession.ControllerInfo,
@@ -596,7 +695,7 @@ class AutoLibrary(
         startIndex: Int,
         startPositionMs: Long,
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-        if (mediaItems.all { it.localConfiguration != null }) {
+        if (isOwn(controller) && mediaItems.all { it.localConfiguration != null }) {
             return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs))
         }
         val f = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
@@ -621,7 +720,7 @@ class AutoLibrary(
             val feed = parts[0]
             val epId = parts.getOrElse(1) { "" }
             PodcastStore.load(ctx)
-            val p = PodcastStore.subs.firstOrNull { it.feed == feed } ?: Podcast(feed, "", "", "")
+            val p = PodcastStore.subs.firstOrNull { it.feed == feed } ?: throw IllegalStateException("Not a subscribed podcast")
             val ep = PodcastApi.episodes(feed, p.art).firstOrNull { it.id == epId } ?: throw IllegalStateException("Episode not found")
             val saved = if (PodcastStore.isPlayed(epId)) 0L else PodcastStore.progress[epId]?.first ?: 0L
             return MediaSession.MediaItemsWithStartPosition(listOf(episodePlayable(p, ep)), 0, saved)
