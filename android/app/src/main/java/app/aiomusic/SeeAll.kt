@@ -147,6 +147,14 @@ fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
                 ) { editing = !editing }
             }
         }
+        if (kind == "playlists" && editing) {
+            Text(
+                "Tap a playlist to hide it.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Button(
             onClick = {
@@ -207,8 +215,10 @@ fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
         ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
             when (kind) {
                 "playlists" -> items(pls, key = { it.id }) { p ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { SearchPlaylistRow(p) { vm.openPlaylist(p) } }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            SearchPlaylistRow(p) { if (editing) toHide = p else vm.openPlaylist(p) }
+                        }
                         if (editing) {
                             WideIconButton(Icons.Filled.Delete, "Hide ${p.name}", MaterialTheme.colorScheme.error) { toHide = p }
                         }
