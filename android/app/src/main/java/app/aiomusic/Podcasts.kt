@@ -38,6 +38,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -356,63 +357,89 @@ fun PodcastsRow() {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val slop = LocalViewConfiguration.current.touchSlop
     remember { PodcastStore.load(ctx) }
     val state = rememberLazyListState()
     val order = PodcastStore.subs
     var dragId by remember { mutableStateOf<String?>(null) }
     var active by remember { mutableStateOf(false) }
-    var dragDx by remember { mutableFloatStateOf(0f) }
+    var moved by remember { mutableStateOf(false) }
+    var dragTotal by remember { mutableFloatStateOf(0f) }
+    var dragScreenX by remember { mutableFloatStateOf(0f) }
     var settle by remember { mutableStateOf<Job?>(null) }
 
     fun checkSwap() {
         val id = dragId ?: return
-        val info = state.layoutInfo.visibleItemsInfo
-        val cur = info.firstOrNull { it.key == id } ?: return
-        val center = cur.offset + dragDx + cur.size / 2f
-        val target = info.firstOrNull {
-            it.key != id && center >= it.offset && center <= it.offset + it.size
-        } ?: return
+        if (!moved) return
         val from = order.indexOfFirst { it.feed == id }
+        if (from < 0) return
+        val info = state.layoutInfo
+        val cur = info.visibleItemsInfo.firstOrNull { it.key == id } ?: return
+        val center = dragScreenX + cur.size / 2f
+
+        val target = info.visibleItemsInfo.firstOrNull { item ->
+            if (item.key == id) return@firstOrNull false
+            val to = order.indexOfFirst { it.feed == item.key }
+            if (to < 0) return@firstOrNull false
+            val targetCenter = item.offset + item.size / 2f
+            (to > from && center > targetCenter) || (to < from && center < targetCenter)
+        } ?: return
+
         val to = order.indexOfFirst { it.feed == target.key }
-        if (from < 0 || to < 0 || from == to) return
+        if (to < 0 || from == to) return
         order.add(to, order.removeAt(from))
-        dragDx += (cur.offset - target.offset).toFloat()
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
     fun finish() {
-        if (dragId == null) return
+        val id = dragId ?: return
         active = false
-        PodcastStore.persist(ctx)
+        if (moved) PodcastStore.persist(ctx)
+        val info = state.layoutInfo
+        val cur = info.visibleItemsInfo.firstOrNull { it.key == id }
+        val targetScreenX = cur?.offset?.toFloat() ?: dragScreenX
         settle = scope.launch {
             animate(
-                initialValue = dragDx,
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
-            ) { v, _ -> dragDx = v }
+                initialValue = dragScreenX,
+                targetValue = targetScreenX,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+            ) { v, _ -> dragScreenX = v }
             dragId = null
+            moved = false
         }
     }
 
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
-        val maxStep = 22f
+        val minSpeed = 8f
+        val maxSpeed = 52f
         while (isActive && active) {
             withFrameNanos { }
             val id = dragId ?: continue
+            if (!moved) continue
             val info = state.layoutInfo
             val cur = info.visibleItemsInfo.firstOrNull { it.key == id } ?: continue
-            val zone = cur.size * 0.35f
-            val left = cur.offset + dragDx - info.viewportStartOffset
-            val right = info.viewportEndOffset - (cur.offset + dragDx + cur.size)
+            val zone = cur.size * 0.75f
+            val vStart = info.viewportStartOffset.toFloat()
+            val vEnd = info.viewportEndOffset.toFloat()
+
+            val leftMargin = dragScreenX - vStart
+            val rightMargin = vEnd - (dragScreenX + cur.size)
+
             val step = when {
-                left < zone -> -maxStep * ((zone - left) / zone).coerceIn(0f, 1f)
-                right < zone -> maxStep * ((zone - right) / zone).coerceIn(0f, 1f)
+                leftMargin < zone -> {
+                    val ratio = ((zone - leftMargin) / zone).coerceIn(0f, 1f)
+                    -(minSpeed + (maxSpeed - minSpeed) * (ratio * ratio))
+                }
+                rightMargin < zone -> {
+                    val ratio = ((zone - rightMargin) / zone).coerceIn(0f, 1f)
+                    minSpeed + (maxSpeed - minSpeed) * (ratio * ratio)
+                }
                 else -> 0f
             }
+
             if (step != 0f) {
-                val used = state.scrollBy(step)
-                dragDx += used
+                state.scrollBy(step)
                 checkSwap()
             }
         }
@@ -440,7 +467,8 @@ fun PodcastsRow() {
                     .then(place)
                     .zIndex(if (dragging) 1f else 0f)
                     .graphicsLayer {
-                        translationX = if (dragging) dragDx else 0f
+                        val curOffset = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == p.feed }?.offset?.toFloat() ?: 0f
+                        translationX = if (dragging) (dragScreenX - curOffset) else 0f
                         scaleX = scale
                         scaleY = scale
                     }
@@ -449,7 +477,10 @@ fun PodcastsRow() {
                             onDragStart = {
                                 settle?.cancel()
                                 dragId = p.feed
-                                dragDx = 0f
+                                moved = false
+                                dragTotal = 0f
+                                val initial = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == p.feed }?.offset?.toFloat() ?: 0f
+                                dragScreenX = initial
                                 active = true
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             },
@@ -457,8 +488,16 @@ fun PodcastsRow() {
                             onDragCancel = { finish() },
                             onDrag = { change, amount ->
                                 change.consume()
-                                dragDx += amount.x
-                                checkSwap()
+                                dragTotal += amount.x
+                                if (!moved && kotlin.math.abs(dragTotal) >= slop) moved = true
+                                if (moved) {
+                                    val info = state.layoutInfo
+                                    val itemSize = info.visibleItemsInfo.firstOrNull { it.key == p.feed }?.size?.toFloat() ?: 400f
+                                    val minX = info.viewportStartOffset.toFloat()
+                                    val maxX = (info.viewportEndOffset - itemSize).coerceAtLeast(minX)
+                                    dragScreenX = (dragScreenX + amount.x).coerceIn(minX, maxX)
+                                    checkSwap()
+                                }
                             },
                         )
                     },
