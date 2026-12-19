@@ -38,6 +38,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -356,16 +357,20 @@ fun PodcastsRow() {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val slop = LocalViewConfiguration.current.touchSlop
     remember { PodcastStore.load(ctx) }
     val state = rememberLazyListState()
     val order = PodcastStore.subs
     var dragId by remember { mutableStateOf<String?>(null) }
     var active by remember { mutableStateOf(false) }
+    var moved by remember { mutableStateOf(false) }
+    var dragTotal by remember { mutableFloatStateOf(0f) }
     var dragDx by remember { mutableFloatStateOf(0f) }
     var settle by remember { mutableStateOf<Job?>(null) }
 
     fun checkSwap() {
         val id = dragId ?: return
+        if (!moved) return
         val info = state.layoutInfo.visibleItemsInfo
         val cur = info.firstOrNull { it.key == id } ?: return
         val center = cur.offset + dragDx + cur.size / 2f
@@ -383,7 +388,7 @@ fun PodcastsRow() {
     fun finish() {
         if (dragId == null) return
         active = false
-        PodcastStore.persist(ctx)
+        if (moved) PodcastStore.persist(ctx)
         settle = scope.launch {
             animate(
                 initialValue = dragDx,
@@ -391,6 +396,7 @@ fun PodcastsRow() {
                 animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
             ) { v, _ -> dragDx = v }
             dragId = null
+            moved = false
         }
     }
 
@@ -400,6 +406,7 @@ fun PodcastsRow() {
         while (isActive && active) {
             withFrameNanos { }
             val id = dragId ?: continue
+            if (!moved) continue
             val info = state.layoutInfo
             val cur = info.visibleItemsInfo.firstOrNull { it.key == id } ?: continue
             val zone = cur.size * 0.35f
@@ -450,6 +457,8 @@ fun PodcastsRow() {
                                 settle?.cancel()
                                 dragId = p.feed
                                 dragDx = 0f
+                                moved = false
+                                dragTotal = 0f
                                 active = true
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             },
@@ -457,8 +466,12 @@ fun PodcastsRow() {
                             onDragCancel = { finish() },
                             onDrag = { change, amount ->
                                 change.consume()
-                                dragDx += amount.x
-                                checkSwap()
+                                dragTotal += amount.x
+                                if (!moved && kotlin.math.abs(dragTotal) >= slop) moved = true
+                                if (moved) {
+                                    dragDx += amount.x
+                                    checkSwap()
+                                }
                             },
                         )
                     },
