@@ -100,6 +100,14 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            updateLayout()
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            updateLayout()
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             Logs.e("player", "Playback error ${error.errorCodeName}: ${error.message}")
         }
@@ -246,8 +254,15 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun updateLayout() {
-        val pod = exo?.currentMediaItem?.mediaId.orEmpty().startsWith("pod:")
-        session?.setCustomLayout(if (pod) AutoLibrary.podButtons() else ImmutableList.of())
+        val p = exo
+        val pod = p?.currentMediaItem?.mediaId.orEmpty().startsWith("pod:")
+        session?.setCustomLayout(
+            if (pod) {
+                AutoLibrary.podButtons()
+            } else {
+                AutoLibrary.musicButtons(p?.shuffleModeEnabled ?: false, p?.repeatMode ?: Player.REPEAT_MODE_OFF)
+            },
+        )
     }
 
     private fun savePod() {

@@ -20,6 +20,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.Job
@@ -47,17 +48,23 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val slop = LocalViewConfiguration.current.touchSlop
     val uid = vm.store.userId
     val state = rememberLazyListState()
-    val ids = vm.playlists.map { it.id }
-    var order by remember(ids, uid) { mutableStateOf(PlaylistOrder.apply(ctx, uid, vm.playlists)) }
+    val hidden = HiddenPlaylists.ids(ctx, uid)
+    val shown = vm.playlists.filter { it.id !in hidden }
+    val ids = shown.map { it.id }
+    var order by remember(ids, uid) { mutableStateOf(PlaylistOrder.apply(ctx, uid, shown)) }
     var dragId by remember { mutableStateOf<String?>(null) }
     var active by remember { mutableStateOf(false) }
+    var moved by remember { mutableStateOf(false) }
+    var dragTotal by remember { mutableFloatStateOf(0f) }
     var dragScreenX by remember { mutableFloatStateOf(0f) }
     var settle by remember { mutableStateOf<Job?>(null) }
 
     fun checkSwap() {
         val id = dragId ?: return
+        if (!moved) return
         val from = order.indexOfFirst { it.id == id }
         if (from < 0) return
         val info = state.layoutInfo
@@ -94,6 +101,7 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
                 animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
             ) { v, _ -> dragScreenX = v }
             dragId = null
+            moved = false
         }
     }
 
@@ -104,6 +112,7 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
         while (isActive && active) {
             withFrameNanos { }
             val id = dragId ?: continue
+            if (!moved) continue
             val info = state.layoutInfo
             val cur = info.visibleItemsInfo.firstOrNull { it.key == id } ?: continue
             val zone = cur.size * 0.75f
@@ -164,6 +173,8 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
                             onDragStart = {
                                 settle?.cancel()
                                 dragId = p.id
+                                moved = false
+                                dragTotal = 0f
                                 val initial = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == p.id }?.offset?.toFloat() ?: 0f
                                 dragScreenX = initial
                                 active = true
@@ -173,12 +184,16 @@ fun PlaylistsRow(vm: MainVM, onOpen: (PlaylistLite) -> Unit) {
                             onDragCancel = { finish() },
                             onDrag = { change, amount ->
                                 change.consume()
-                                val info = state.layoutInfo
-                                val itemSize = info.visibleItemsInfo.firstOrNull { it.key == p.id }?.size?.toFloat() ?: 300f
-                                val minX = info.viewportStartOffset.toFloat()
-                                val maxX = (info.viewportEndOffset - itemSize).coerceAtLeast(minX)
-                                dragScreenX = (dragScreenX + amount.x).coerceIn(minX, maxX)
-                                checkSwap()
+                                dragTotal += amount.x
+                                if (!moved && kotlin.math.abs(dragTotal) >= slop) moved = true
+                                if (moved) {
+                                    val info = state.layoutInfo
+                                    val itemSize = info.visibleItemsInfo.firstOrNull { it.key == p.id }?.size?.toFloat() ?: 300f
+                                    val minX = info.viewportStartOffset.toFloat()
+                                    val maxX = (info.viewportEndOffset - itemSize).coerceAtLeast(minX)
+                                    dragScreenX = (dragScreenX + amount.x).coerceIn(minX, maxX)
+                                    checkSwap()
+                                }
                             },
                         )
                     },

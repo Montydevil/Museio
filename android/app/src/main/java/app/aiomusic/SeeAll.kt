@@ -1,5 +1,6 @@
 package app.aiomusic
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -8,12 +9,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -41,11 +47,30 @@ private suspend fun safeTracks(block: suspend () -> List<TrackLite>): List<Track
     }
 
 @Composable
+private fun WideIconButton(icon: ImageVector, desc: String, tint: Color, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .padding(start = 4.dp)
+            .height(56.dp)
+            .width(72.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, desc, tint = tint)
+    }
+}
+
+@Composable
 fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
     val kind = SeeAllNav.kind ?: "playlists"
+    val ctx = LocalContext.current
+    val uid = vm.store.userId
     val scope = rememberCoroutineScope()
     var q by remember(kind) { mutableStateOf("") }
     var shuffling by remember { mutableStateOf(false) }
+    var editing by remember(kind) { mutableStateOf(false) }
+    var toHide by remember { mutableStateOf<PlaylistLite?>(null) }
     var artists by remember { mutableStateOf<List<ArtistLite>>(emptyList()) }
     var favs by remember { mutableStateOf<List<AlbumLite>>(emptyList()) }
     var loading by remember(kind) { mutableStateOf(kind != "playlists") }
@@ -80,7 +105,9 @@ fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
         }
     }
     val needle = q.trim()
-    val pls = vm.playlists.filter { needle.isEmpty() || it.name.contains(needle, ignoreCase = true) }
+    val hidden = HiddenPlaylists.ids(ctx, uid)
+    val pls = vm.playlists.filter { it.id !in hidden && (needle.isEmpty() || it.name.contains(needle, ignoreCase = true)) }
+    val hiddenList = vm.playlists.filter { it.id in hidden }
     val arts = artists.filter { needle.isEmpty() || it.name.contains(needle, ignoreCase = true) }
     val albs = favs.filter { needle.isEmpty() || it.title.contains(needle, ignoreCase = true) || it.artist.contains(needle, ignoreCase = true) }
     val title = when (kind) {
@@ -98,19 +125,36 @@ fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
             IconButton(onClick = { SeeAllNav.kind = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = acc) }
             Text(title, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         }
-        OutlinedTextField(
-            value = q, onValueChange = { q = it },
-            placeholder = { Text("Search $title") },
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
-            trailingIcon = {
-                if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "Clear") }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { }),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = q, onValueChange = { q = it },
+                placeholder = { Text("Search $title") },
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                trailingIcon = {
+                    if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "Clear") }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { }),
+                modifier = Modifier.weight(1f),
+            )
+            if (kind == "playlists") {
+                WideIconButton(
+                    if (editing) Icons.Filled.Close else Icons.Filled.Delete,
+                    if (editing) "Done" else "Hide playlists",
+                    acc,
+                ) { editing = !editing }
+            }
+        }
+        if (kind == "playlists" && editing) {
+            Text(
+                "Tap a playlist to hide it.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Button(
             onClick = {
@@ -170,10 +214,51 @@ fun SeeAllScreen(vm: MainVM, jelly: Jelly?) {
         }
         ScrollbarLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
             when (kind) {
-                "playlists" -> items(pls, key = { it.id }) { p -> SearchPlaylistRow(p) { vm.openPlaylist(p) } }
+                "playlists" -> items(pls, key = { it.id }) { p ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            SearchPlaylistRow(p) { if (editing) toHide = p else vm.openPlaylist(p) }
+                        }
+                        if (editing) {
+                            WideIconButton(Icons.Filled.Delete, "Hide ${p.name}", MaterialTheme.colorScheme.error) { toHide = p }
+                        }
+                    }
+                }
                 "artists" -> items(arts, key = { it.id.ifEmpty { it.name } }) { a -> SearchArtistRow(a) { openArtistPage(scope, vm, jelly, a) } }
                 else -> items(albs, key = { it.id }) { a -> AlbumRow(a) { vm.openAlbum(a) } }
             }
+            if (kind == "playlists" && editing && hiddenList.isNotEmpty()) {
+                item {
+                    Text(
+                        "Hidden playlists",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(16.dp, 20.dp, 16.dp, 4.dp),
+                    )
+                }
+                items(hiddenList, key = { "hidden_" + it.id }) { p ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(p.name, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { HiddenPlaylists.unhide(ctx, uid, p.id) }) { Text("Show", color = acc) }
+                    }
+                }
+            }
         }
+    }
+    toHide?.let { p ->
+        AlertDialog(
+            onDismissRequest = { toHide = null },
+            title = { Text("Hide this playlist?") },
+            text = {
+                Text("${p.name} will be hidden from your playlists in Museio. It stays on your Jellyfin server and none of its songs are deleted. You can show it again from the hidden list on this screen.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    HiddenPlaylists.hide(ctx, uid, p.id)
+                    toHide = null
+                }) { Text("Hide", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { toHide = null }) { Text("Cancel") } },
+        )
     }
 }

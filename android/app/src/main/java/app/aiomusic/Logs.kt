@@ -14,9 +14,13 @@ import java.util.Locale
 data class LogLine(val time: String, val level: String, val tag: String, val msg: String, val ts: Long = 0L)
 
 object Logs {
+    const val AUTO = "auto"
+
     val lines = mutableStateListOf<LogLine>()
     var verbose by mutableStateOf(false)
+    var autoVerbose by mutableStateOf(false)
     private var file: File? = null
+    private var dir: File? = null
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
     private const val KEEP_MS = 20 * 60_000L
@@ -41,6 +45,8 @@ object Logs {
     fun init(dir: File, verboseOn: Boolean) {
         verbose = verboseOn
         dir.mkdirs()
+        this.dir = dir
+        autoVerbose = File(dir, "auto_verbose").exists()
         val f = File(dir, "museio.log")
         file = f
         try {
@@ -93,6 +99,19 @@ object Logs {
         if (verbose) add("DEBUG", tag, msg)
     }
 
+    fun va(msg: String) {
+        if (autoVerbose) add("DEBUG", AUTO, msg)
+    }
+
+    fun changeAutoVerbose(on: Boolean) {
+        autoVerbose = on
+        try {
+            val m = File(dir ?: return, "auto_verbose")
+            if (on) m.writeText("1") else m.delete()
+        } catch (_: Exception) {
+        }
+    }
+
     fun clear() {
         synchronized(lock) {
             try {
@@ -103,8 +122,9 @@ object Logs {
         main.post { lines.clear() }
     }
 
-    fun text(minutes: Int = 20): String {
+    fun text(minutes: Int = 20, tag: String? = null): String {
         val cutoff = System.currentTimeMillis() - minutes * 60_000L
-        return lines.filter { it.ts >= cutoff }.joinToString(System.lineSeparator()) { "${it.time} ${it.level} ${it.tag}: ${it.msg}" }
+        return lines.filter { it.ts >= cutoff && (tag == null || it.tag == tag) }
+            .joinToString(System.lineSeparator()) { "${it.time} ${it.level} ${it.tag}: ${it.msg}" }
     }
 }
