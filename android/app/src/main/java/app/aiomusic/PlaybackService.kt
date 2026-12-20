@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -113,6 +114,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (mediaItem != null) {
+                val md = mediaItem.mediaMetadata
+                Logs.v("art", "Track art for ${md.title}: ${artInfo(md.artworkUri?.toString().orEmpty())}")
+            }
             autoPlayer?.refresh()
             updateLayout()
             if (!mirroring || mediaItem == null) return
@@ -518,6 +523,13 @@ class PlaybackService : MediaLibraryService() {
         ctx.getSharedPreferences("museio_widget", Context.MODE_PRIVATE).edit().putBoolean("queued", queued).apply()
     }
 
+    private fun artInfo(a: String): String {
+        if (a.isEmpty()) return "no artwork address"
+        val u = Net.strip(a).toHttpUrlOrNull()
+        if (u != null) return "${u.scheme}://${u.host}${u.encodedPath}"
+        return "${Uri.parse(a).scheme.orEmpty()} address, not a web address"
+    }
+
     private fun pushWidget(p: Player) {
         val md = p.mediaMetadata
         val title = md.title?.toString().orEmpty()
@@ -540,7 +552,14 @@ class PlaybackService : MediaLibraryService() {
             var color = WidgetData.color(ctx)
             if (art != lastArt) {
                 lastArt = art
+                val t0 = System.currentTimeMillis()
                 val bmp = if (art.isEmpty()) null else ArtLoader.load(art, 200)
+                val outcome = when {
+                    art.isEmpty() -> "no artwork address"
+                    bmp != null -> "loaded ${bmp.width}x${bmp.height} in ${System.currentTimeMillis() - t0} ms"
+                    else -> "load failed after ${System.currentTimeMillis() - t0} ms"
+                }
+                Logs.v("art", "Widget art for $title: $outcome (${artInfo(art)})")
                 val f = WidgetData.artFile(ctx)
                 if (bmp != null) {
                     f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }

@@ -232,15 +232,26 @@ class AutoLibrary(
         }
     }
 
-    private fun allowed(c: MediaSession.ControllerInfo): Boolean {
-        if (isOwn(c)) return true
+    private fun verdict(c: MediaSession.ControllerInfo): String? {
+        if (isOwn(c)) return null
         val pkg = c.packageName
         val owned = ctx.packageManager.getPackagesForUid(c.uid)?.contains(pkg) == true
-        if (!owned) return false
-        if (c.uid < Process.FIRST_APPLICATION_UID) return true
+        if (!owned) return "the package name does not belong to the calling app"
+        if (c.uid < Process.FIRST_APPLICATION_UID) return null
         val known = ALLOWED[pkg]
-        if (known != null) return certDigests(pkg).any { it in known }
-        return c.isTrusted && isSystemApp(pkg)
+        if (known != null) {
+            val digests = certDigests(pkg)
+            if (digests.any { it in known }) return null
+            val system = isSystemApp(pkg)
+            if (system) {
+                Logs.va("Accepted $pkg as a preinstalled app, certificate ${digests.joinToString(",")}")
+                return null
+            }
+            return "certificate not recognised (found ${digests.size}: ${digests.joinToString(",")}; preinstalled=$system)"
+        }
+        val system = isSystemApp(pkg)
+        if (c.isTrusted && system) return null
+        return "unknown app (trusted=${c.isTrusted}, preinstalled=$system)"
     }
 
     private fun jelly(): Jelly? {
@@ -274,14 +285,18 @@ class AutoLibrary(
         if (group != null) putString(K_GROUP, group)
     }
 
-    private fun folder(id: String, title: String, sub: String?, art: String?, type: Int, ex: Bundle?): MediaItem {
+    private fun folder(id: String, title: String, sub: String?, art: String?, type: Int, ex: Bundle?, tile: String? = null): MediaItem {
         val md = MediaMetadata.Builder()
             .setTitle(title)
             .setSubtitle(sub)
             .setIsBrowsable(true)
             .setIsPlayable(false)
             .setMediaType(type)
-        val au = if (!art.isNullOrEmpty()) ArtProvider.uri(ctx, art) else null
+        val au = when {
+            tile != null -> ArtProvider.tile(ctx, tile)
+            !art.isNullOrEmpty() -> ArtProvider.uri(ctx, art)
+            else -> null
+        }
         if (au != null) md.setArtworkUri(au)
         if (ex != null) md.setExtras(ex)
         return MediaItem.Builder().setMediaId(id).setMediaMetadata(md.build()).build()
@@ -295,7 +310,7 @@ class AutoLibrary(
         folder(PL + p.id, p.name, "${p.count} songs", p.cover, MediaMetadata.MEDIA_TYPE_PLAYLIST, hints(LIST, LIST, GROUP_MINE))
 
     private fun mixFolder(def: Pair<String, String>) =
-        folder(def.first, def.second, null, null, MediaMetadata.MEDIA_TYPE_PLAYLIST, hints(LIST, LIST, GROUP_DISCOVER))
+        folder(def.first, def.second, null, null, MediaMetadata.MEDIA_TYPE_PLAYLIST, hints(LIST, LIST, GROUP_DISCOVER), def.second)
 
     private fun podcastFolder(p: Podcast) =
         folder(PC + p.feed, p.title, p.author, p.art, MediaMetadata.MEDIA_TYPE_PODCAST, hints(LIST, LIST))
@@ -329,7 +344,9 @@ class AutoLibrary(
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST)
-        if (e.art.isNotBlank()) md.setArtworkUri(Uri.parse(e.art))
+        val art = if (e.art.isNotBlank()) e.art else p.art
+        val au = if (art.isNotBlank()) ArtProvider.uri(ctx, art) else null
+        if (au != null) md.setArtworkUri(au)
         return MediaItem.Builder().setMediaId(PCE + p.feed + SEP + e.id).setMediaMetadata(md.build()).build()
     }
 
@@ -517,8 +534,9 @@ class AutoLibrary(
     }
 
     override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-        if (!allowed(controller)) {
-            Logs.w(Logs.AUTO, "Refused a media connection from ${controller.packageName}")
+        val why = verdict(controller)
+        if (why != null) {
+            Logs.w(Logs.AUTO, "Refused a media connection from ${controller.packageName}: $why")
             return MediaSession.ConnectionResult.reject()
         }
         Logs.va("Connection accepted from ${controller.packageName}")
@@ -635,7 +653,9 @@ class AutoLibrary(
             parentId == PODCASTS -> {
                 current = null
                 PodcastStore.load(ctx)
-                PodcastStore.subs.toList().map { podcastFolder(it) }
+                val subs = PodcastStore.subs.toList()
+                Logs.va("Podcasts: ${subs.size} subscribed, ${subs.count { it.art.isNotBlank() }} with artwork")
+                subs.map { podcastFolder(it) }
             }
             parentId.startsWith(MIX) -> {
                 current = null
@@ -653,6 +673,7 @@ class AutoLibrary(
             else -> emptyList()
         }
         Logs.va("Browse ${kindOf(parentId)}: ${all.size} items in ${System.currentTimeMillis() - t0} ms")
+        ArtProvider.prefetch(ctx, all.take(80).map { it.mediaMetadata.artworkUri })
         LibraryResult.ofItemList(slice(all, page, pageSize), params)
     }
 
