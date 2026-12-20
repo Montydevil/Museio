@@ -18,12 +18,17 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
 
+data class OpenPlaylist(val id: String, val name: String, val cover: String, val trackIds: Set<String>)
+
 object WidgetRecents {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var controller: MediaController? = null
     private var connecting = false
     private var pendingPlay: String? = null
     private var lastKey = ""
+
+    @Volatile
+    var openPlaylist: (() -> OpenPlaylist?)? = null
 
     fun attach(ctx: Context) {
         if (controller != null || connecting) return
@@ -41,6 +46,7 @@ object WidgetRecents {
                         if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) inspect(app, c)
                     }
                 })
+                Logs.v("widget", "Widget recents connected to the player")
                 val p = pendingPlay
                 if (p != null) {
                     pendingPlay = null
@@ -54,19 +60,49 @@ object WidgetRecents {
 
     private fun inspect(app: Context, c: MediaController) {
         val n = c.mediaItemCount
-        if (n < 2) return
-        val ids = (0 until n).map { c.getMediaItemAt(it).mediaId }
+        if (n < 1) return
+        val items = (0 until n).map { c.getMediaItemAt(it) }
+        val ids = items.map { it.mediaId }
         if (ids.any { it.startsWith("pod:") }) return
+        val trackCover = items[0].mediaMetadata.artworkUri?.toString().orEmpty()
+
+        val open = try {
+            openPlaylist?.invoke()
+        } catch (e: Exception) {
+            null
+        }
+        if (open != null && ids.any { it in open.trackIds }) {
+            Logs.v("widget", "Playing from the open playlist ($n queued), adding it to the widget")
+            scope.launch {
+                try {
+                    val bmp = if (open.cover.isNotEmpty()) ArtLoader.load(open.cover, 192) else null
+                    val cover = if (bmp != null) open.cover else trackCover
+                    WidgetData.record(app, AlbumLite("pl_" + open.id, open.name, "Playlist", "", cover))
+                } catch (e: Exception) {
+                    Logs.w("widget", "Could not record a recent playlist: ${e.message}")
+                }
+            }
+            return
+        }
+
+        if (n < 2) {
+            Logs.v("widget", "Single track queued and no playlist is open, nothing to record")
+            return
+        }
         val key = ids.joinToString(",")
         if (key == lastKey) return
         lastKey = key
-        val cover = c.getMediaItemAt(0).mediaMetadata.artworkUri?.toString().orEmpty()
+        val albums = items.map { it.mediaMetadata.albumTitle?.toString().orEmpty() }.toSet()
+        if (albums.size == 1) {
+            Logs.v("widget", "Queue of $n tracks is one album, not a playlist")
+            return
+        }
         scope.launch {
             try {
                 val m = match(app, ids.toSet())
                 if (m != null) {
-                    Logs.v("widget", "Recording a recent playlist for the widget")
-                    WidgetData.record(app, AlbumLite("pl_" + m.first, m.second, "Playlist", "", cover))
+                    Logs.v("widget", "Queue of $n tracks matched a saved playlist, adding it to the widget")
+                    WidgetData.record(app, AlbumLite("pl_" + m.first, m.second, "Playlist", "", trackCover))
                 }
             } catch (e: Exception) {
                 Logs.w("widget", "Could not record a recent playlist: ${e.message}")
@@ -78,7 +114,11 @@ object WidgetRecents {
         val st = Store(app)
         val dir = File(app.cacheDir, "browse")
         val prefix = "${st.server.hashCode()}_${st.userId}_"
-        val files = dir.listFiles() ?: return null
+        val files = dir.listFiles()
+        if (files == null) {
+            Logs.v("widget", "No saved playlists found on this phone (no browse folder)")
+            return null
+        }
         val names = HashMap<String, String>()
         try {
             val f = File(dir, prefix + "playlists.json")
@@ -92,7 +132,10 @@ object WidgetRecents {
         } catch (_: Exception) {
         }
         var bestId: String? = null
-        var bestDiff = Int.MAX_VALUE
+        var bestScore = -1
+        var seen = 0
+        var bestOverlap = 0
+        var bestSize = 0
         for (f in files) {
             val nm = f.name
             if (!nm.startsWith(prefix + "pl_") || !nm.endsWith(".json")) continue
@@ -103,14 +146,26 @@ object WidgetRecents {
             } catch (_: Exception) {
                 continue
             }
-            if (pl.isEmpty() || !pl.containsAll(queue) || queue.size * 10 < pl.size * 9) continue
-            val diff = pl.size - queue.size
-            if (diff < bestDiff) {
-                bestDiff = diff
+            seen++
+            if (pl.isEmpty()) continue
+            val overlap = queue.count { it in pl }
+            if (overlap > bestOverlap) {
+                bestOverlap = overlap
+                bestSize = pl.size
+            }
+            if (overlap * 10 < queue.size * 9) continue
+            if (queue.size * 2 < pl.size) continue
+            val score = overlap * 1000 - kotlin.math.abs(pl.size - queue.size)
+            if (score > bestScore) {
+                bestScore = score
                 bestId = id
             }
         }
-        val id = bestId ?: return null
+        val id = bestId
+        if (id == null) {
+            Logs.v("widget", "No playlist matched: $seen saved playlists, best overlap $bestOverlap of ${queue.size} queued (that playlist has $bestSize)")
+            return null
+        }
         return Pair(id, names[id].orEmpty().ifBlank { "Playlist" })
     }
 
