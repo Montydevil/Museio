@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -229,7 +230,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
     }
     val slabShape = remember { RoundedCornerShape(32.dp) }
     val artShape = remember { RoundedCornerShape(24.dp) }
-    val lyricsT by animateFloatAsState(if (showLyrics) 1f else 0f, tween(560, easing = FastOutSlowInEasing), label = "lyricsT")
+    val lyricsT by animateFloatAsState(if (showLyrics) 1f else 0f, tween(320, easing = FastOutSlowInEasing), label = "lyricsT")
     BackHandler(enabled = showOutput) { showOutput = false }
     BackHandler(enabled = showLyrics && !showOutput) { showLyrics = false }
 
@@ -282,15 +283,15 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         Box(
                             Modifier.size(side).graphicsLayer {
                                 val t = lyricsT
-                                alpha = (1f - t * 1.4f).coerceIn(0f, 1f)
-                                val s = 1f + 0.08f * t
+                                alpha = (1f - t).coerceIn(0f, 1f)
+                                val s = 1f + 0.04f * t
                                 scaleX = s
                                 scaleY = s
                             },
                         ) {
                             AsyncImage(
                                 model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(artShape).clickable { showLyrics = true },
+                                modifier = Modifier.fillMaxSize().clip(artShape).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { showLyrics = true },
                             )
                         }
                         if (vm.nowQuality.isNotEmpty()) {
@@ -302,10 +303,10 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         if (lyricsT > 0.01f) {
                             LyricsPane(
                                 vm, glow,
-                                Modifier.fillMaxSize().clickable { showLyrics = false }.graphicsLayer {
+                                Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { showLyrics = false }.graphicsLayer {
                                     val t = lyricsT
-                                    alpha = ((t - 0.15f) / 0.85f).coerceIn(0f, 1f)
-                                    val s = 0.96f + 0.04f * t
+                                    alpha = t.coerceIn(0f, 1f)
+                                    val s = 0.98f + 0.02f * t
                                     scaleX = s
                                     scaleY = s
                                 },
