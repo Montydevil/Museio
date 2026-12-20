@@ -87,19 +87,23 @@ class ArtProvider : ContentProvider() {
         val dir = File(ctx.cacheDir, "autoart")
         dir.mkdirs()
         val f = File(dir, sha(clean))
-        if (!f.exists() || f.length() == 0L) {
-            val files = dir.listFiles()
-            if (files != null && files.size > 400) files.forEach { it.delete() }
-            val t0 = System.currentTimeMillis()
-            try {
-                fetch(target, f, serverImage)
-            } catch (e: Exception) {
-                Logs.w(Logs.AUTO, "Artwork fetch failed: ${e.message}")
-                throw e
+        if (locks.size > MAX_KNOWN) locks.clear()
+        val lock = locks.getOrPut(f.name) { Any() }
+        synchronized(lock) {
+            if (!f.exists() || f.length() == 0L) {
+                val files = dir.listFiles()
+                if (files != null && files.size > 400) files.forEach { it.delete() }
+                val t0 = System.currentTimeMillis()
+                try {
+                    fetch(target, f, serverImage)
+                } catch (e: Exception) {
+                    Logs.w(Logs.AUTO, "Artwork fetch failed: ${e.message}")
+                    throw e
+                }
+                Logs.va("Artwork fetched in ${System.currentTimeMillis() - t0} ms")
+            } else {
+                Logs.va("Artwork served from cache")
             }
-            Logs.va("Artwork fetched in ${System.currentTimeMillis() - t0} ms")
-        } else {
-            Logs.va("Artwork served from cache")
         }
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
     }
@@ -145,26 +149,27 @@ class ArtProvider : ContentProvider() {
     private fun save(r: Response, out: File) {
         if (!r.isSuccessful) throw FileNotFoundException("HTTP ${r.code} from ${r.request.url.host}")
         val body = r.body ?: throw FileNotFoundException("Empty response")
-        val tmp = File(out.parentFile, out.name + ".tmp")
+        val tmp = File(out.parentFile, out.name + "." + System.nanoTime() + ".tmp")
         var total = 0L
-        body.byteStream().use { input ->
-            tmp.outputStream().use { o ->
-                val buf = ByteArray(16 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    total += n
-                    if (total > MAX_BYTES) {
-                        tmp.delete()
-                        throw FileNotFoundException("Image too large")
+        try {
+            body.byteStream().use { input ->
+                tmp.outputStream().use { o ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_BYTES) throw FileNotFoundException("Image too large")
+                        o.write(buf, 0, n)
                     }
-                    o.write(buf, 0, n)
                 }
             }
-        }
-        if (!tmp.renameTo(out)) {
+            if (total == 0L) throw FileNotFoundException("Empty image")
+            if (!tmp.renameTo(out) && !(out.exists() && out.length() > 0L)) {
+                throw FileNotFoundException("Could not store image")
+            }
+        } finally {
             tmp.delete()
-            throw FileNotFoundException("Could not store image")
         }
     }
 
@@ -174,6 +179,7 @@ class ArtProvider : ContentProvider() {
         private const val MAX_KNOWN = 3000
 
         private val known: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+        private val locks = ConcurrentHashMap<String, Any>()
 
         private val publicOnly = object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
