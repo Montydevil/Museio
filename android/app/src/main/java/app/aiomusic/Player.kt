@@ -263,12 +263,12 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
         )
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             Box(
-                Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = (10f * (1f - lyricsT)).dp, vertical = 10.dp)
+                Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 10.dp, vertical = 10.dp)
                     .graphicsLayer { alpha = ((progress() - 0.5f) * 2f).coerceIn(0f, 1f) }
                     .glass(slabShape),
             ) {
                 Column(
-                    Modifier.fillMaxSize().padding(horizontal = (20f - 18f * lyricsT).dp),
+                    Modifier.fillMaxSize().padding(horizontal = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
@@ -282,11 +282,10 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         Box(
                             Modifier.size(side).graphicsLayer {
                                 val t = lyricsT
-                                alpha = 1f - t
-                                val s = 1f + 0.10f * t
+                                alpha = (1f - t * 1.4f).coerceIn(0f, 1f)
+                                val s = 1f + 0.08f * t
                                 scaleX = s
                                 scaleY = s
-                                // blur removed to prevent white shadow bloom
                             },
                         ) {
                             AsyncImage(
@@ -300,22 +299,21 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         modifier = Modifier.align(Alignment.Center).offset(y = side / 2 + 12.dp).graphicsLayer { alpha = 1f - lyricsT },
                     )
                 }
-                        if (lyricsT > 0.001f) {
+                        if (lyricsT > 0.01f) {
                             LyricsPane(
                                 vm, glow,
                                 Modifier.fillMaxSize().clickable { showLyrics = false }.graphicsLayer {
                                     val t = lyricsT
-                                    alpha = t
+                                    alpha = ((t - 0.15f) / 0.85f).coerceIn(0f, 1f)
                                     val s = 0.96f + 0.04f * t
                                     scaleX = s
                                     scaleY = s
-                                    // blur removed for clean transition
                                 },
                             )
                         }
                     }
                     Column(
-                        Modifier.fillMaxWidth().padding(horizontal = (18f * lyricsT).dp).shrinkLayout(0.8f) { lyricsT },
+                        Modifier.fillMaxWidth().graphicsLayer { scaleX = 1f - 0.12f * lyricsT; scaleY = 1f - 0.12f * lyricsT; transformOrigin = TransformOrigin(0.5f, 1f) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
