@@ -340,7 +340,9 @@ class AutoLibrary(
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST)
-        if (e.art.isNotBlank()) md.setArtworkUri(Uri.parse(e.art))
+        val art = if (e.art.isNotBlank()) e.art else p.art
+        val au = if (art.isNotBlank()) ArtProvider.uri(ctx, art) else null
+        if (au != null) md.setArtworkUri(au)
         return MediaItem.Builder().setMediaId(PCE + p.feed + SEP + e.id).setMediaMetadata(md.build()).build()
     }
 
@@ -647,7 +649,9 @@ class AutoLibrary(
             parentId == PODCASTS -> {
                 current = null
                 PodcastStore.load(ctx)
-                PodcastStore.subs.toList().map { podcastFolder(it) }
+                val subs = PodcastStore.subs.toList()
+                Logs.va("Podcasts: ${subs.size} subscribed, ${subs.count { it.art.isNotBlank() }} with artwork")
+                subs.map { podcastFolder(it) }
             }
             parentId.startsWith(MIX) -> {
                 current = null

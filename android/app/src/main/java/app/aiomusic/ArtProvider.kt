@@ -18,6 +18,8 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.security.MessageDigest
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class ArtProvider : ContentProvider() {
@@ -55,19 +57,31 @@ class ArtProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        if (mode != "r") throw FileNotFoundException("Read only")
+        if (mode != "r") {
+            Logs.w(Logs.AUTO, "Refused artwork: not a read-only request")
+            throw FileNotFoundException("Read only")
+        }
         val ctx = context ?: throw FileNotFoundException()
-        val raw = uri.getQueryParameter("u") ?: throw FileNotFoundException()
+        val raw = uri.getQueryParameter("u")
+        if (raw == null) {
+            Logs.w(Logs.AUTO, "Refused artwork: the request has no image address")
+            throw FileNotFoundException()
+        }
         Net.load(ctx)
-        val url = raw.toHttpUrlOrNull() ?: throw FileNotFoundException()
+        val url = raw.toHttpUrlOrNull()
+        if (url == null) {
+            Logs.w(Logs.AUTO, "Refused artwork: the image address is not a valid web address")
+            throw FileNotFoundException()
+        }
         val onServer = Net.toServer(url)
         val imagePath = url.encodedPath.contains("/images/", ignoreCase = true)
         val serverImage = onServer != null && imagePath
-        val podcastArt = !serverImage && url.isHttps && isSubscribedArt(ctx, raw)
+        val podcastArt = !serverImage && url.isHttps && isKnownExternal(ctx, raw)
         if (!serverImage && !podcastArt) {
             Logs.w(Logs.AUTO, "Refused artwork: server configured=${Net.server.isNotEmpty()}, host matches server=${onServer != null}, image path=$imagePath, https=${url.isHttps}")
             throw FileNotFoundException()
         }
+        Logs.va("Artwork requested: ${if (serverImage) "server image" else "podcast image from ${url.host}"}")
         val clean = Net.strip(raw)
         val target = if (serverImage) Net.strip(onServer.toString()) else clean
         val dir = File(ctx.cacheDir, "autoart")
@@ -90,9 +104,10 @@ class ArtProvider : ContentProvider() {
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
-    private fun isSubscribedArt(ctx: Context, raw: String): Boolean {
-        PodcastStore.load(ctx)
+    private fun isKnownExternal(ctx: Context, raw: String): Boolean {
         val want = Net.strip(raw)
+        if (known.contains(want)) return true
+        PodcastStore.load(ctx)
         return PodcastStore.subs.any { it.art.isNotBlank() && Net.strip(it.art) == want }
     }
 
@@ -156,6 +171,9 @@ class ArtProvider : ContentProvider() {
     companion object {
         private const val MAX_BYTES = 8L * 1024 * 1024
         private const val MAX_HOPS = 3
+        private const val MAX_KNOWN = 3000
+
+        private val known: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
         private val publicOnly = object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
@@ -183,11 +201,16 @@ class ArtProvider : ContentProvider() {
 
         fun uri(ctx: Context, url: String): Uri? {
             if (url.isBlank()) return null
+            val clean = Net.strip(url)
+            if (clean.startsWith("https://")) {
+                if (known.size > MAX_KNOWN) known.clear()
+                known.add(clean)
+            }
             return Uri.Builder()
                 .scheme("content")
                 .authority(ctx.packageName + ".art")
                 .path("/img")
-                .appendQueryParameter("u", Net.strip(url))
+                .appendQueryParameter("u", clean)
                 .build()
         }
     }
