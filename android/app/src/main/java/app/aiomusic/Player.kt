@@ -286,12 +286,12 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                                 val s = 1f + 0.10f * t
                                 scaleX = s
                                 scaleY = s
-                                blurBy(60f * t)
+                                // blur removed to prevent white shadow bloom
                             },
                         ) {
                             AsyncImage(
                                 model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(artShape).clickable { showLyrics = true }.background(PH).carved(artShape),
+                                modifier = Modifier.fillMaxSize().clip(artShape).clickable { showLyrics = true }.carved(artShape),
                             )
                         }
                         if (vm.nowQuality.isNotEmpty()) {
