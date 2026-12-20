@@ -232,15 +232,26 @@ class AutoLibrary(
         }
     }
 
-    private fun allowed(c: MediaSession.ControllerInfo): Boolean {
-        if (isOwn(c)) return true
+    private fun verdict(c: MediaSession.ControllerInfo): String? {
+        if (isOwn(c)) return null
         val pkg = c.packageName
         val owned = ctx.packageManager.getPackagesForUid(c.uid)?.contains(pkg) == true
-        if (!owned) return false
-        if (c.uid < Process.FIRST_APPLICATION_UID) return true
+        if (!owned) return "the package name does not belong to the calling app"
+        if (c.uid < Process.FIRST_APPLICATION_UID) return null
         val known = ALLOWED[pkg]
-        if (known != null) return certDigests(pkg).any { it in known }
-        return c.isTrusted && isSystemApp(pkg)
+        if (known != null) {
+            val digests = certDigests(pkg)
+            if (digests.any { it in known }) return null
+            val system = isSystemApp(pkg)
+            if (system) {
+                Logs.va("Accepted $pkg as a preinstalled app, certificate ${digests.joinToString(",")}")
+                return null
+            }
+            return "certificate not recognised (found ${digests.size}: ${digests.joinToString(",")}; preinstalled=$system)"
+        }
+        val system = isSystemApp(pkg)
+        if (c.isTrusted && system) return null
+        return "unknown app (trusted=${c.isTrusted}, preinstalled=$system)"
     }
 
     private fun jelly(): Jelly? {
@@ -517,8 +528,9 @@ class AutoLibrary(
     }
 
     override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-        if (!allowed(controller)) {
-            Logs.w(Logs.AUTO, "Refused a media connection from ${controller.packageName}")
+        val why = verdict(controller)
+        if (why != null) {
+            Logs.w(Logs.AUTO, "Refused a media connection from ${controller.packageName}: $why")
             return MediaSession.ConnectionResult.reject()
         }
         Logs.va("Connection accepted from ${controller.packageName}")
