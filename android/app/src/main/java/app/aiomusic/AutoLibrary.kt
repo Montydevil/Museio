@@ -285,14 +285,18 @@ class AutoLibrary(
         if (group != null) putString(K_GROUP, group)
     }
 
-    private fun folder(id: String, title: String, sub: String?, art: String?, type: Int, ex: Bundle?): MediaItem {
+    private fun folder(id: String, title: String, sub: String?, art: String?, type: Int, ex: Bundle?, tile: String? = null): MediaItem {
         val md = MediaMetadata.Builder()
             .setTitle(title)
             .setSubtitle(sub)
             .setIsBrowsable(true)
             .setIsPlayable(false)
             .setMediaType(type)
-        val au = if (!art.isNullOrEmpty()) ArtProvider.uri(ctx, art) else null
+        val au = when {
+            tile != null -> ArtProvider.tile(ctx, tile)
+            !art.isNullOrEmpty() -> ArtProvider.uri(ctx, art)
+            else -> null
+        }
         if (au != null) md.setArtworkUri(au)
         if (ex != null) md.setExtras(ex)
         return MediaItem.Builder().setMediaId(id).setMediaMetadata(md.build()).build()
@@ -306,7 +310,7 @@ class AutoLibrary(
         folder(PL + p.id, p.name, "${p.count} songs", p.cover, MediaMetadata.MEDIA_TYPE_PLAYLIST, hints(LIST, LIST, GROUP_MINE))
 
     private fun mixFolder(def: Pair<String, String>) =
-        folder(def.first, def.second, null, null, MediaMetadata.MEDIA_TYPE_PLAYLIST, hints(LIST, LIST, GROUP_DISCOVER))
+        folder(def.first, def.second, null, null, MediaMetadata.MEDIA_TYPE_PLAYLIST, hints(LIST, LIST, GROUP_DISCOVER), def.second)
 
     private fun podcastFolder(p: Podcast) =
         folder(PC + p.feed, p.title, p.author, p.art, MediaMetadata.MEDIA_TYPE_PODCAST, hints(LIST, LIST))
@@ -669,6 +673,7 @@ class AutoLibrary(
             else -> emptyList()
         }
         Logs.va("Browse ${kindOf(parentId)}: ${all.size} items in ${System.currentTimeMillis() - t0} ms")
+        ArtProvider.prefetch(ctx, all.take(80).map { it.mediaMetadata.artworkUri })
         LibraryResult.ofItemList(slice(all, page, pageSize), params)
     }
 
