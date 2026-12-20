@@ -291,7 +291,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         ) {
                             AsyncImage(
                                 model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(artShape).clickable { showLyrics = true }.carved(artShape),
+                                modifier = Modifier.fillMaxSize().clip(artShape).clickable { showLyrics = true },
                             )
                         }
                         if (vm.nowQuality.isNotEmpty()) {
@@ -309,7 +309,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                                     val s = 0.96f + 0.04f * t
                                     scaleX = s
                                     scaleY = s
-                                    blurBy(60f * (1f - t))
+                                    // blur removed for clean transition
                                 },
                             )
                         }
