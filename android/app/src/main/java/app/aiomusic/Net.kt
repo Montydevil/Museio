@@ -45,6 +45,17 @@ object Net {
         return same(u, s)
     }
 
+    fun sameHost(u: HttpUrl): Boolean {
+        val s = serverUrl() ?: return false
+        return u.host.equals(s.host, ignoreCase = true)
+    }
+
+    fun toServer(u: HttpUrl): HttpUrl? {
+        val s = serverUrl() ?: return null
+        if (!u.host.equals(s.host, ignoreCase = true)) return null
+        return u.newBuilder().scheme(s.scheme).port(s.port).build()
+    }
+
     fun cleartextOk(u: HttpUrl): Boolean =
         listOfNotNull(serverUrl(), pending).any { it.scheme == "http" && same(u, it) }
 

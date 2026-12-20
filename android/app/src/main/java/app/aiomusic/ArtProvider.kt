@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import okhttp3.Dns
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -61,13 +60,16 @@ class ArtProvider : ContentProvider() {
         val raw = uri.getQueryParameter("u") ?: throw FileNotFoundException()
         Net.load(ctx)
         val url = raw.toHttpUrlOrNull() ?: throw FileNotFoundException()
-        val serverImage = Net.isServer(url) && url.encodedPath.contains("/Images/")
+        val onServer = Net.toServer(url)
+        val imagePath = url.encodedPath.contains("/images/", ignoreCase = true)
+        val serverImage = onServer != null && imagePath
         val podcastArt = !serverImage && url.isHttps && isSubscribedArt(ctx, raw)
         if (!serverImage && !podcastArt) {
-            Logs.w(Logs.AUTO, "Refused an artwork request that is not a server image or a subscribed podcast image")
+            Logs.w(Logs.AUTO, "Refused artwork: server configured=${Net.server.isNotEmpty()}, host matches server=${onServer != null}, image path=$imagePath, https=${url.isHttps}")
             throw FileNotFoundException()
         }
         val clean = Net.strip(raw)
+        val target = if (serverImage) Net.strip(onServer.toString()) else clean
         val dir = File(ctx.cacheDir, "autoart")
         dir.mkdirs()
         val f = File(dir, sha(clean))
@@ -76,7 +78,7 @@ class ArtProvider : ContentProvider() {
             if (files != null && files.size > 400) files.forEach { it.delete() }
             val t0 = System.currentTimeMillis()
             try {
-                fetch(clean, f, serverImage)
+                fetch(target, f, serverImage)
             } catch (e: Exception) {
                 Logs.w(Logs.AUTO, "Artwork fetch failed: ${e.message}")
                 throw e
@@ -106,7 +108,9 @@ class ArtProvider : ContentProvider() {
                         ?: throw FileNotFoundException("Bad redirect")
                     hops++
                     if (hops > MAX_HOPS) throw FileNotFoundException("Too many redirects")
-                    if (server && !Net.isServer(loc)) throw FileNotFoundException("Redirected away from the server")
+                    if (server && !(Net.isServer(loc) || (Net.sameHost(loc) && loc.isHttps))) {
+                        throw FileNotFoundException("Redirected away from the server")
+                    }
                     if (!server && !loc.isHttps) throw FileNotFoundException("Redirected to an insecure address")
                     Logs.va("Artwork redirected (${r.code})")
                     next = loc
