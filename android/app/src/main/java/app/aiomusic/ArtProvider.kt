@@ -6,11 +6,18 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import okhttp3.Dns
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileNotFoundException
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -19,6 +26,16 @@ class ArtProvider : ContentProvider() {
         OkHttpClient.Builder()
             .addInterceptor(Net.guard)
             .addInterceptor(Net.auth)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val publicClient by lazy {
+        OkHttpClient.Builder()
+            .dns(publicOnly)
             .followRedirects(false)
             .followSslRedirects(false)
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -44,8 +61,10 @@ class ArtProvider : ContentProvider() {
         val raw = uri.getQueryParameter("u") ?: throw FileNotFoundException()
         Net.load(ctx)
         val url = raw.toHttpUrlOrNull() ?: throw FileNotFoundException()
-        if (!Net.isServer(url) || !url.encodedPath.contains("/Images/")) {
-            Logs.w(Logs.AUTO, "Refused an artwork request that is not a server image")
+        val serverImage = Net.isServer(url) && url.encodedPath.contains("/Images/")
+        val podcastArt = !serverImage && url.isHttps && isSubscribedArt(ctx, raw)
+        if (!serverImage && !podcastArt) {
+            Logs.w(Logs.AUTO, "Refused an artwork request that is not a server image or a subscribed podcast image")
             throw FileNotFoundException()
         }
         val clean = Net.strip(raw)
@@ -57,7 +76,7 @@ class ArtProvider : ContentProvider() {
             if (files != null && files.size > 400) files.forEach { it.delete() }
             val t0 = System.currentTimeMillis()
             try {
-                fetch(clean, f)
+                fetch(clean, f, serverImage)
             } catch (e: Exception) {
                 Logs.w(Logs.AUTO, "Artwork fetch failed: ${e.message}")
                 throw e
@@ -69,36 +88,86 @@ class ArtProvider : ContentProvider() {
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
-    private fun fetch(url: String, out: File) {
-        client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            if (!r.isSuccessful) throw FileNotFoundException("HTTP ${r.code}")
-            val body = r.body ?: throw FileNotFoundException("Empty response")
-            val tmp = File(out.parentFile, out.name + ".tmp")
-            var total = 0L
-            body.byteStream().use { input ->
-                tmp.outputStream().use { o ->
-                    val buf = ByteArray(16 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        total += n
-                        if (total > MAX_BYTES) {
-                            tmp.delete()
-                            throw FileNotFoundException("Image too large")
-                        }
-                        o.write(buf, 0, n)
-                    }
+    private fun isSubscribedArt(ctx: Context, raw: String): Boolean {
+        PodcastStore.load(ctx)
+        val want = Net.strip(raw)
+        return PodcastStore.subs.any { it.art.isNotBlank() && Net.strip(it.art) == want }
+    }
+
+    private fun fetch(start: String, out: File, server: Boolean) {
+        var url: HttpUrl = start.toHttpUrlOrNull() ?: throw FileNotFoundException("Bad address")
+        var hops = 0
+        while (true) {
+            var next: HttpUrl? = null
+            val c = if (server) client else publicClient
+            c.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                if (r.isRedirect) {
+                    val loc = r.header("Location")?.let { r.request.url.resolve(it) }
+                        ?: throw FileNotFoundException("Bad redirect")
+                    hops++
+                    if (hops > MAX_HOPS) throw FileNotFoundException("Too many redirects")
+                    if (server && !Net.isServer(loc)) throw FileNotFoundException("Redirected away from the server")
+                    if (!server && !loc.isHttps) throw FileNotFoundException("Redirected to an insecure address")
+                    Logs.va("Artwork redirected (${r.code})")
+                    next = loc
+                } else {
+                    save(r, out)
                 }
             }
-            if (!tmp.renameTo(out)) {
-                tmp.delete()
-                throw FileNotFoundException("Could not store image")
+            url = next ?: return
+        }
+    }
+
+    private fun save(r: Response, out: File) {
+        if (!r.isSuccessful) throw FileNotFoundException("HTTP ${r.code}")
+        val body = r.body ?: throw FileNotFoundException("Empty response")
+        val tmp = File(out.parentFile, out.name + ".tmp")
+        var total = 0L
+        body.byteStream().use { input ->
+            tmp.outputStream().use { o ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_BYTES) {
+                        tmp.delete()
+                        throw FileNotFoundException("Image too large")
+                    }
+                    o.write(buf, 0, n)
+                }
             }
+        }
+        if (!tmp.renameTo(out)) {
+            tmp.delete()
+            throw FileNotFoundException("Could not store image")
         }
     }
 
     companion object {
         private const val MAX_BYTES = 8L * 1024 * 1024
+        private const val MAX_HOPS = 3
+
+        private val publicOnly = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                val all = Dns.SYSTEM.lookup(hostname)
+                if (all.any { blocked(it) }) throw UnknownHostException("Address not allowed")
+                return all
+            }
+        }
+
+        private fun blocked(a: InetAddress): Boolean {
+            if (a.isAnyLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress || a.isSiteLocalAddress || a.isMulticastAddress) return true
+            val b = a.address
+            if (a is Inet6Address) return (b[0].toInt() and 0xfe) == 0xfc
+            if (b.size == 4) {
+                val b0 = b[0].toInt() and 0xff
+                val b1 = b[1].toInt() and 0xff
+                if (b0 == 100 && b1 in 64..127) return true
+                if (b0 == 0) return true
+            }
+            return false
+        }
 
         private fun sha(s: String): String =
             MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
