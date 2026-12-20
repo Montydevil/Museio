@@ -98,21 +98,26 @@ class ArtProvider : ContentProvider() {
 
     private fun fetch(start: String, out: File, server: Boolean) {
         var url: HttpUrl = start.toHttpUrlOrNull() ?: throw FileNotFoundException("Bad address")
+        var onServer = server
         var hops = 0
         while (true) {
             var next: HttpUrl? = null
-            val c = if (server) client else publicClient
+            val c = if (onServer) client else publicClient
             c.newCall(Request.Builder().url(url).build()).execute().use { r ->
                 if (r.isRedirect) {
                     val loc = r.header("Location")?.let { r.request.url.resolve(it) }
                         ?: throw FileNotFoundException("Bad redirect")
                     hops++
                     if (hops > MAX_HOPS) throw FileNotFoundException("Too many redirects")
-                    if (server && !(Net.isServer(loc) || (Net.sameHost(loc) && loc.isHttps))) {
-                        throw FileNotFoundException("Redirected away from the server")
+                    if (!loc.isHttps && !(onServer && Net.isServer(loc))) {
+                        throw FileNotFoundException("Redirected to an insecure address (${loc.scheme}://${loc.host})")
                     }
-                    if (!server && !loc.isHttps) throw FileNotFoundException("Redirected to an insecure address")
-                    Logs.va("Artwork redirected (${r.code})")
+                    if (onServer && (Net.isServer(loc) || (Net.sameHost(loc) && loc.isHttps))) {
+                        Logs.va("Artwork redirected (${r.code}) within the server")
+                    } else {
+                        onServer = false
+                        Logs.va("Artwork redirected (${r.code}) to ${loc.host}, continuing without credentials")
+                    }
                     next = loc
                 } else {
                     save(r, out)
@@ -123,7 +128,7 @@ class ArtProvider : ContentProvider() {
     }
 
     private fun save(r: Response, out: File) {
-        if (!r.isSuccessful) throw FileNotFoundException("HTTP ${r.code}")
+        if (!r.isSuccessful) throw FileNotFoundException("HTTP ${r.code} from ${r.request.url.host}")
         val body = r.body ?: throw FileNotFoundException("Empty response")
         val tmp = File(out.parentFile, out.name + ".tmp")
         var total = 0L
