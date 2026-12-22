@@ -7,44 +7,51 @@
 <link rel='stylesheet' href='style.css'>
 </head>
 <body>
+<div id='bg'></div>
 
-<div id='login' class='view hidden'>
-  <h1>Museio</h1>
-  <input id='server' type='text' placeholder='Server address'>
-  <input id='user' type='text' placeholder='Username'>
-  <input id='pass' type='password' placeholder='Password'>
-  <div class='row'>
-    <button id='btn-login'>Sign in</button>
-    <button id='btn-qc'>Quick Connect</button>
-  </div>
-  <p id='qc-code' class='info'></p>
-  <p id='login-err' class='err'></p>
+<button id='gback' class='ib glass gback hidden' data-icon='back' title='Back'></button>
+
+<div id='nav' class='nav hidden'>
+  <div class='brand'><span id='brand-logo'></span><span class='brand-name'>Museio</span></div>
+  <button class='pill glass tab' data-tab='home' data-icon='home'>Home</button>
+  <button class='pill glass tab' data-tab='discover' data-icon='explore'>Discover</button>
+  <button class='pill glass tab' data-tab='playlists' data-icon='list'>Playlists</button>
+  <button class='pill glass tab' data-tab='podcasts' data-icon='pod'>Podcasts</button>
+  <span class='grow'></span>
+  <button id='btn-quality' class='pill glass'>Quality</button>
+  <button id='btn-signout' class='ib glass' data-icon='out' title='Sign out'></button>
 </div>
 
-<div id='home' class='view hidden'>
-  <div class='bar'>
-    <h2>Museio</h2>
-    <button class='tab' data-tab='playlists'>Playlists</button>
-    <button class='tab' data-tab='recent'>Recent</button>
-    <button class='tab' data-tab='random'>Random</button>
-    <span class='grow'></span>
-    <button id='btn-quality'>Quality</button>
-    <button id='btn-signout'>Sign out</button>
+<div id='login' class='view hidden'>
+  <div class='login-card glass-card'>
+    <div id='login-logo'></div>
+    <h1>Museio</h1>
+    <input id='server' type='text' placeholder='Server address'>
+    <input id='user' type='text' placeholder='Username'>
+    <input id='pass' type='password' placeholder='Password'>
+    <div class='row'>
+      <button id='btn-login' class='pill glass'>Sign in</button>
+      <button id='btn-qc' class='pill glass'>Quick Connect</button>
+    </div>
+    <p id='qc-code' class='info'></p>
+    <p id='login-err' class='err'></p>
   </div>
-  <p id='status' class='info'></p>
-  <div id='grid' class='grid'></div>
+</div>
+
+<div id='main' class='view hidden'>
+  <div id='content'></div>
 </div>
 
 <div id='detail' class='view hidden'>
   <div class='head'>
     <img id='d-art' alt=''>
-    <div>
+    <div class='head-text'>
       <h2 id='d-title'></h2>
       <p id='d-sub' class='info'></p>
       <div class='row'>
-        <button id='d-play'>Play</button>
-        <button id='d-shuffle'>Shuffle</button>
-        <button id='d-back'>Back</button>
+        <button id='d-play' class='pill glass' data-icon='play'>Play</button>
+        <button id='d-shuffle' class='pill glass' data-icon='shuffle'>Shuffle</button>
+        <button id='d-sub-btn' class='pill glass hidden'>Add to home</button>
       </div>
     </div>
   </div>
@@ -53,27 +60,38 @@
 </div>
 
 <div id='now' class='view hidden'>
-  <div class='now-left'>
-    <img id='n-art' alt=''>
-    <h2 id='n-title'></h2>
-    <p id='n-artist' class='info'></p>
-    <div class='progress'><div id='n-fill'></div></div>
-    <div class='times'><span id='n-pos'>0:00</span><span id='n-dur'>0:00</span></div>
-    <div class='row'>
-      <button id='n-back10'>-10s</button>
-      <button id='n-prev'>Prev</button>
-      <button id='n-play'>Play</button>
-      <button id='n-next'>Next</button>
-      <button id='n-fwd10'>+10s</button>
-      <button id='n-close'>Back</button>
+  <div class='now-top'>
+    <div class='now-left'>
+      <img id='n-art' alt=''>
+      <h2 id='n-title'></h2>
+      <p id='n-artist' class='info'></p>
+      <button id='n-seek' class='seek' title='Seek'><div class='progress'><div id='n-fill'></div></div></button>
+      <div class='times'><span id='n-pos'>0:00</span><span id='n-dur'>0:00</span></div>
+      <div class='controls'>
+        <button id='n-fav' class='ib glass' data-icon='favo' title='Favourite'></button>
+        <button id='n-lyrics' class='ib glass' data-icon='lyrics' title='Lyrics'></button>
+        <button id='n-prev' class='ib glass' data-icon='prev' title='Previous'></button>
+        <button id='n-back10' class='ib glass hidden' data-icon='rew' title='Back 10 seconds'></button>
+        <button id='n-play' class='ib big glass' data-icon='play' title='Play or pause'></button>
+        <button id='n-fwd10' class='ib glass hidden' data-icon='fwd' title='Forward 10 seconds'></button>
+        <button id='n-next' class='ib glass' data-icon='next' title='Next'></button>
+      </div>
     </div>
+    <div id='lyrics' class='lyrics'></div>
   </div>
-  <div id='lyrics' class='lyrics'></div>
+  <div class='queue'>
+    <h3 id='q-title'>Up next</h3>
+    <div id='q-list' class='list'></div>
+  </div>
 </div>
 
-<button id='mini' class='mini hidden'>
-  <span id='mini-title'></span>
-</button>
+<div id='mini' class='mini glass-card hidden'>
+  <button id='mini-open' class='mini-open'>
+    <img id='mini-art' alt=''>
+    <span id='mini-title'></span>
+  </button>
+  <button id='mini-play' class='ib glass' data-icon='play' title='Play or pause'></button>
+</div>
 
 <script src='app.js'></script>
 </body>
