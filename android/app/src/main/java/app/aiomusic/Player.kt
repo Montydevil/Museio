@@ -383,15 +383,19 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                             ) { vm.cycleRepeat() }
                         }
                     }
-                    if (showLyrics) {
-                        Spacer(Modifier.height(14.dp))
-                    } else {
-                    CarvedLine(Modifier.padding(top = 6.dp))
-                    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        PlayerAction(Icons.Filled.Cast, "Output", showOutput, glow, Modifier.width(88.dp)) { showOutput = true }
-                        if (isPod) SpeedAction(vm, glow, Modifier.width(88.dp))
-                        PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.width(88.dp)) { vm.showQueue = true }
-                    }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !showLyrics,
+                        enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240)),
+                        exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)),
+                    ) {
+                        Column {
+                            CarvedLine(Modifier.padding(top = 6.dp))
+                            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                PlayerAction(Icons.Filled.Cast, "Output", showOutput, glow, Modifier.width(88.dp)) { showOutput = true }
+                                if (isPod) SpeedAction(vm, glow, Modifier.width(88.dp))
+                                PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.width(88.dp)) { vm.showQueue = true }
+                            }
+                        }
                     }
                 }
             }
