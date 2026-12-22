@@ -31,14 +31,19 @@ data class UpdateInfo(
 object Updater {
     private const val REPO = "Montydevil/Museio"
     private const val RELEASE_ID = "app.museio"
+    private const val TV_ID = "app.museio.tv"
+    private const val TV_ASSET = "museio-google-tv"
+    @Volatile private var tv = false
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followSslRedirects(false)
         .build()
 
-    fun installed(ctx: Context): String =
-        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0"
+    fun installed(ctx: Context): String {
+        tv = ctx.packageName.startsWith(TV_ID)
+        return ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0"
+    }
 
     private fun parts(v: String): List<Int> =
         v.trim().trimStart('v', 'V').split('.', '-').map { it.toIntOrNull() ?: 0 }
@@ -73,7 +78,9 @@ object Updater {
                 for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
                     val u = a.optString("browser_download_url")
-                    if (a.optString("name").endsWith(".apk") && u.startsWith("https://github.com/$REPO/releases/download/")) {
+                    val name = a.optString("name")
+                    val wanted = name.endsWith(".apk") && (if (tv) name.startsWith(TV_ASSET) else !name.startsWith(TV_ASSET))
+                    if (wanted && u.startsWith("https://github.com/$REPO/releases/download/")) {
                         url = u
                         size = a.optLong("size")
                         sha = a.optString("digest").removePrefix("sha256:").takeIf { it.length == 64 }.orEmpty()
@@ -164,7 +171,7 @@ object Updater {
         val pm = ctx.packageManager
         val archive = pm.getPackageArchiveInfo(apk.path, certFlags())
             ?: throw IOException("The downloaded file is not a valid app package")
-        if (archive.packageName != RELEASE_ID) throw IOException("The downloaded update is for a different app")
+        if (archive.packageName != (if (tv) TV_ID else RELEASE_ID)) throw IOException("The downloaded update is for a different app")
         val have = certs(pm.getPackageInfo(ctx.packageName, certFlags()))
         val got = certs(archive)
         if (have.isEmpty() || got.isEmpty() || have != got) {

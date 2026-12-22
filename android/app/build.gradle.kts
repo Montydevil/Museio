@@ -32,10 +32,21 @@ android {
         versionName = (project.findProperty("vname") as String?) ?: "0.5.0"
         manifestPlaceholders["appLabel"] = "Museio"
     }
+
+    flavorDimensions += "device"
+    productFlavors {
+        create("mobile") {
+            dimension = "device"
+        }
+        create("tv") {
+            dimension = "device"
+            applicationId = "app.museio.tv"
+        }
+    }
+
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".debug"
-            manifestPlaceholders["appLabel"] = "Museio Debug"
             signingConfigs.findByName("museio")?.let { signingConfig = it }
         }
         getByName("release") {
@@ -49,6 +60,14 @@ android {
     }
     buildFeatures { compose = true }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+}
+
+androidComponents {
+    onVariants { v ->
+        val base = if (v.flavorName == "tv") "Museio TV" else "Museio"
+        val label = if (v.buildType == "debug") "$base Debug" else base
+        v.manifestPlaceholders.put("appLabel", label)
+    }
 }
 
 dependencies {
