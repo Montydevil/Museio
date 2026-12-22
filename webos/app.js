@@ -48,6 +48,17 @@ function fmt(ms) {
 }
 function enc(s) { return encodeURIComponent(s); }
 
+function injectCss() {
+  var s = document.createElement('style');
+  s.textContent = '.card .mosaic{width:250px;height:250px;border-radius:22px;overflow:hidden;display:flex;flex-wrap:wrap;box-shadow:0 0 0 1.5px rgba(0,0,0,0.45)}' +
+    '.card .mosaic img{width:125px;height:125px;border-radius:0;box-shadow:none}' +
+    '.card .mosaic.one img{width:250px;height:250px}' +
+    '.card:focus .mosaic{box-shadow:0 0 0 4px #fff,0 12px 40px rgba(250,45,72,0.55)}' +
+    '.card:focus .mosaic img{box-shadow:none}';
+  document.head.appendChild(s);
+}
+injectCss();
+
 function ico(name) {
   var s = document.createElementNS(NS, 'svg');
   s.setAttribute('viewBox', '0 0 24 24');
@@ -437,6 +448,9 @@ function logout() {
   renderQueue();
   hasTrack = false;
   session = null;
+  mixCovers = {};
+  mixCache = {};
+  recoCache = null;
   LS.removeItem('museio_session');
   history = [];
   show('login');
@@ -478,6 +492,9 @@ function jsonp(url) {
 }
 
 var chartCache = {};
+var mixCovers = {};
+var mixCache = {};
+var recoCache = null;
 
 function globalChart() {
   return jsonp('https://api.deezer.com/chart/0/tracks?limit=100').then(function (d) {
@@ -607,6 +624,67 @@ function loadRecommended() {
   });
 }
 
+function getReco() {
+  if (recoCache) return Promise.resolve(recoCache);
+  return loadRecommended().then(function (t) {
+    recoCache = t;
+    return t;
+  });
+}
+
+function uniqueAlbums(tracks) {
+  var seen = {};
+  var out = [];
+  tracks.forEach(function (t) {
+    if (t.albumId && !seen[t.albumId]) { seen[t.albumId] = 1; out.push(t.albumId); }
+  });
+  return out;
+}
+
+function mixKey(kind, code) {
+  return kind === 'reco' ? 'reco' : kind === 'global' ? 'global' : 'c_' + code;
+}
+
+function coverIds(key) {
+  if (key === 'reco') return getReco().then(uniqueAlbums);
+  var kind = key === 'global' ? 'global' : 'country';
+  var code = key.indexOf('c_') === 0 ? key.slice(2) : '';
+  return getChart(kind, code).then(function (entries) {
+    return matchLibrary(entries.slice(0, 15));
+  }).then(uniqueAlbums);
+}
+
+function paintMosaic(m, ids) {
+  m.textContent = '';
+  if (!ids || !ids.length) return;
+  var one = ids.length < 4;
+  m.classList.toggle('one', one);
+  (one ? ids.slice(0, 1) : ids.slice(0, 4)).forEach(function (id) {
+    var im = el('img');
+    im.src = img(id);
+    m.appendChild(im);
+  });
+}
+
+function mixCard(key, title, sub, colors, onclick) {
+  var b = el('button', 'card');
+  var m = el('div', 'mosaic');
+  m.style.background = 'linear-gradient(135deg,' + colors[0] + ',' + colors[1] + ')';
+  b.appendChild(m);
+  b.appendChild(el('div', 't', title));
+  b.appendChild(el('div', 's', sub));
+  b.addEventListener('click', onclick);
+  if (mixCovers[key]) {
+    paintMosaic(m, mixCovers[key]);
+  } else {
+    coverIds(key).then(function (ids) {
+      mixCovers[key] = ids;
+      paintMosaic(m, ids);
+    }).catch(function () {});
+  }
+  return b;
+}
+
 /* ---------- main tabs ---------- */
 
 var tab = 'home';
@@ -702,10 +780,10 @@ function loadTab(t) {
     podsRow(section('Your podcasts'));
   } else if (t === 'discover') {
     var mixes = section('Mixes for you');
-    mixes.appendChild(card(mixArt(MIX_RECO[0], MIX_RECO[1]), 'Recommended for You', 'From your library', function () { openMix('reco'); }));
-    mixes.appendChild(card(mixArt(MIX_GLOBAL[0], MIX_GLOBAL[1]), 'Trending - Global', 'Top charts', function () { openMix('global'); }));
+    mixes.appendChild(mixCard('reco', 'Recommended for You', 'From your library', MIX_RECO, function () { openMix('reco'); }));
+    mixes.appendChild(mixCard('global', 'Trending - Global', 'Top charts', MIX_GLOBAL, function () { openMix('global'); }));
     countries.forEach(function (c) {
-      mixes.appendChild(card(mixArt(MIX_COUNTRY[0], MIX_COUNTRY[1]), 'Trending - ' + countryName(c), c, function () { openMix('country', c); }));
+      mixes.appendChild(mixCard('c_' + c, 'Trending - ' + countryName(c), c, MIX_COUNTRY, function () { openMix('country', c); }));
     });
     mixes.appendChild(card('', 'Add country', 'Trending chart', function () { loadTab('countries'); }, 'add'));
     fillRow(section('Discover albums'), fetchItems('IncludeItemTypes=MusicAlbum&SortBy=Random&Limit=30'), albumCard, token, 'Nothing to discover yet');
@@ -907,13 +985,14 @@ function openMix(kind, code) {
     : kind === 'global' ? 'Trending - Global'
     : 'Trending - ' + countryName(code);
   var colors = kind === 'reco' ? MIX_RECO : kind === 'global' ? MIX_GLOBAL : MIX_COUNTRY;
+  var key = mixKey(kind, code);
   detailPod = null;
   detailRemove = kind === 'country' ? code : null;
   detailLabel = title;
   var token = ++mixToken;
   $('#d-title').textContent = title;
   $('#d-sub').textContent = kind === 'reco' ? 'Based on your favourites and what you play most' : 'Chart songs found in your library';
-  $('#d-art').src = mixArt(colors[0], colors[1]);
+  $('#d-art').src = (mixCovers[key] && mixCovers[key].length) ? img(mixCovers[key][0]) : mixArt(colors[0], colors[1]);
   $('#d-list').textContent = '';
   $('#d-status').textContent = 'Loading...';
   $('#d-shuffle').classList.remove('hidden');
@@ -927,8 +1006,10 @@ function openMix(kind, code) {
   detailTracks = [];
   go('detail');
   var p;
-  if (kind === 'reco') {
-    p = loadRecommended();
+  if (mixCache[key]) {
+    p = Promise.resolve(mixCache[key]);
+  } else if (kind === 'reco') {
+    p = getReco();
   } else {
     p = getChart(kind, code).then(function (entries) {
       if (!entries.length) return [];
@@ -939,6 +1020,11 @@ function openMix(kind, code) {
   }
   p.then(function (tracks) {
     if (token !== mixToken) return;
+    if (tracks.length) {
+      mixCache[key] = tracks;
+      mixCovers[key] = uniqueAlbums(tracks);
+      $('#d-art').src = img(tracks[0].albumId);
+    }
     detailTracks = tracks;
     if (tracks.length) {
       $('#d-status').textContent = tracks.length + (kind === 'reco' ? ' tracks' : ' chart songs in your library');
