@@ -10,7 +10,7 @@ val hasSigningKey = keystorePassword != null && keystoreAlias != null && keystor
 
 android {
     namespace = "app.aiomusic"
-    compileSdk = 34
+    compileSdk = 35
 
     signingConfigs {
         if (hasSigningKey) {
@@ -27,7 +27,7 @@ android {
     defaultConfig {
         applicationId = "app.museio"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
         versionCode = (project.findProperty("vcode") as String?)?.toInt() ?: 6
         versionName = (project.findProperty("vname") as String?) ?: "0.5.0"
         manifestPlaceholders["appLabel"] = "Museio"

@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -229,7 +230,7 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
     }
     val slabShape = remember { RoundedCornerShape(32.dp) }
     val artShape = remember { RoundedCornerShape(24.dp) }
-    val lyricsT by animateFloatAsState(if (showLyrics) 1f else 0f, tween(560, easing = FastOutSlowInEasing), label = "lyricsT")
+    val lyricsT by animateFloatAsState(if (showLyrics) 1f else 0f, tween(320, easing = FastOutSlowInEasing), label = "lyricsT")
     BackHandler(enabled = showOutput) { showOutput = false }
     BackHandler(enabled = showLyrics && !showOutput) { showLyrics = false }
 
@@ -263,12 +264,12 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
         )
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             Box(
-                Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = (10f * (1f - lyricsT)).dp, vertical = 10.dp)
+                Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 10.dp, vertical = 10.dp)
                     .graphicsLayer { alpha = ((progress() - 0.5f) * 2f).coerceIn(0f, 1f) }
                     .glass(slabShape),
             ) {
                 Column(
-                    Modifier.fillMaxSize().padding(horizontal = (20f - 18f * lyricsT).dp),
+                    Modifier.fillMaxSize().padding(horizontal = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
@@ -282,16 +283,15 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         Box(
                             Modifier.size(side).graphicsLayer {
                                 val t = lyricsT
-                                alpha = 1f - t
-                                val s = 1f + 0.10f * t
+                                alpha = (1f - t).coerceIn(0f, 1f)
+                                val s = 1f + 0.04f * t
                                 scaleX = s
                                 scaleY = s
-                                blurBy(60f * t)
                             },
                         ) {
                             AsyncImage(
                                 model = vm.nowArt, contentDescription = null, contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(artShape).clickable { showLyrics = true }.background(PH).carved(artShape),
+                                modifier = Modifier.fillMaxSize().clip(artShape).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { showLyrics = true },
                             )
                         }
                         if (vm.nowQuality.isNotEmpty()) {
@@ -300,22 +300,21 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                         modifier = Modifier.align(Alignment.Center).offset(y = side / 2 + 12.dp).graphicsLayer { alpha = 1f - lyricsT },
                     )
                 }
-                        if (lyricsT > 0.001f) {
+                        if (lyricsT > 0.01f) {
                             LyricsPane(
                                 vm, glow,
-                                Modifier.fillMaxSize().clickable { showLyrics = false }.graphicsLayer {
+                                Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { showLyrics = false }.graphicsLayer {
                                     val t = lyricsT
-                                    alpha = t
-                                    val s = 0.96f + 0.04f * t
+                                    alpha = t.coerceIn(0f, 1f)
+                                    val s = 0.98f + 0.02f * t
                                     scaleX = s
                                     scaleY = s
-                                    blurBy(60f * (1f - t))
                                 },
                             )
                         }
                     }
                     Column(
-                        Modifier.fillMaxWidth().padding(horizontal = (18f * lyricsT).dp).shrinkLayout(0.8f) { lyricsT },
+                        Modifier.fillMaxWidth().graphicsLayer { scaleX = 1f - 0.12f * lyricsT; scaleY = 1f - 0.12f * lyricsT; transformOrigin = TransformOrigin(0.5f, 1f) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -384,15 +383,19 @@ private fun NowPlaying(vm: MainVM, progress: () -> Float) {
                             ) { vm.cycleRepeat() }
                         }
                     }
-                    if (showLyrics) {
-                        Spacer(Modifier.height(14.dp))
-                    } else {
-                    CarvedLine(Modifier.padding(top = 6.dp))
-                    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        PlayerAction(Icons.Filled.Cast, "Output", showOutput, glow, Modifier.width(88.dp)) { showOutput = true }
-                        if (isPod) SpeedAction(vm, glow, Modifier.width(88.dp))
-                        PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.width(88.dp)) { vm.showQueue = true }
-                    }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !showLyrics,
+                        enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240)),
+                        exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)),
+                    ) {
+                        Column {
+                            CarvedLine(Modifier.padding(top = 6.dp))
+                            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                PlayerAction(Icons.Filled.Cast, "Output", showOutput, glow, Modifier.width(88.dp)) { showOutput = true }
+                                if (isPod) SpeedAction(vm, glow, Modifier.width(88.dp))
+                                PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.width(88.dp)) { vm.showQueue = true }
+                            }
+                        }
                     }
                 }
             }
