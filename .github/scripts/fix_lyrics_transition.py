@@ -4,54 +4,37 @@ import sys
 P = 'android/app/src/main/java/app/aiomusic/Player.kt'
 s = open(P, encoding='utf-8').read()
 
-# 1. Ensure MutableInteractionSource is imported if not present
-if 'import androidx.compose.foundation.interaction.MutableInteractionSource' not in s:
-    s = s.replace(
-        'import androidx.compose.foundation.background\n',
-        'import androidx.compose.foundation.background\nimport androidx.compose.foundation.interaction.MutableInteractionSource\n',
-    )
+# Replace hard if (showLyrics) toggle with smooth AnimatedVisibility collapse
+OLD_BLOCK = """                    if (showLyrics) {
+                        Spacer(Modifier.height(14.dp))
+                    } else {
+                    CarvedLine(Modifier.padding(top = 6.dp))
+                    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        PlayerAction(Icons.Filled.Cast, "Output", showOutput, glow, Modifier.width(88.dp)) { showOutput = true }
+                        if (isPod) SpeedAction(vm, glow, Modifier.width(88.dp))
+                        PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.width(88.dp)) { vm.showQueue = true }
+                    }
+                    }"""
 
-# 2. Adjust animation duration from 560ms to 320ms for snappier, responsive feel
-s = s.replace(
-    'animateFloatAsState(if (showLyrics) 1f else 0f, tween(560, easing = FastOutSlowInEasing)',
-    'animateFloatAsState(if (showLyrics) 1f else 0f, tween(320, easing = FastOutSlowInEasing)',
-)
+NEW_BLOCK = """                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !showLyrics,
+                        enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240)),
+                        exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)),
+                    ) {
+                        Column {
+                            CarvedLine(Modifier.padding(top = 6.dp))
+                            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                PlayerAction(Icons.Filled.Cast, "Output", showOutput, glow, Modifier.width(88.dp)) { showOutput = true }
+                                if (isPod) SpeedAction(vm, glow, Modifier.width(88.dp))
+                                PlayerAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", vm.showQueue, glow, Modifier.width(88.dp)) { vm.showQueue = true }
+                            }
+                        }
+                    }"""
 
-# 3. Disable click ripple overlay on artwork AsyncImage
-s = re.sub(
-    r'\.clickable\s*\{\s*showLyrics\s*=\s*true\s*\}',
-    '.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { showLyrics = true }',
-    s,
-)
-
-# 4. Disable click ripple overlay on LyricsPane
-s = re.sub(
-    r'\.clickable\s*\{\s*showLyrics\s*=\s*false\s*\}',
-    '.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { showLyrics = false }',
-    s,
-)
-
-# 5. Clean, symmetrical cross-fade & scale curves without ghosting
-s = re.sub(
-    r'alpha\s*=\s*\(1f\s*-\s*t\s*\*\s*1\.4f\)\.coerceIn\(0f,\s*1f\)',
-    'alpha = (1f - t).coerceIn(0f, 1f)',
-    s,
-)
-s = re.sub(
-    r'val\s*s\s*=\s*1f\s*\+\s*0\.08f\s*\*\s*t',
-    'val s = 1f + 0.04f * t',
-    s,
-)
-s = re.sub(
-    r'alpha\s*=\s*\(\(t\s*-\s*0\.15f\)\s*/\s*0\.85f\)\.coerceIn\(0f,\s*1f\)',
-    'alpha = t.coerceIn(0f, 1f)',
-    s,
-)
-s = re.sub(
-    r'val\s*s\s*=\s*0\.96f\s*\+\s*0\.04f\s*\*\s*t',
-    'val s = 0.98f + 0.02f * t',
-    s,
-)
+if OLD_BLOCK in s:
+    s = s.replace(OLD_BLOCK, NEW_BLOCK)
+    print("Replaced bottom action block with AnimatedVisibility")
+else:
+    print("Warning: OLD_BLOCK not matched directly")
 
 open(P, 'w', encoding='utf-8', newline='\n').write(s)
-print('Applied ripple removal and tuned transition timing in Player.kt')
