@@ -48,17 +48,6 @@ function fmt(ms) {
 }
 function enc(s) { return encodeURIComponent(s); }
 
-function injectCss() {
-  var s = document.createElement('style');
-  s.textContent = '.card .mosaic{width:250px;height:250px;border-radius:22px;overflow:hidden;display:flex;flex-wrap:wrap;box-shadow:0 0 0 1.5px rgba(0,0,0,0.45)}' +
-    '.card .mosaic img{width:125px;height:125px;border-radius:0;box-shadow:none}' +
-    '.card .mosaic.one img{width:250px;height:250px}' +
-    '.card:focus .mosaic{box-shadow:0 0 0 4px #fff,0 12px 40px rgba(250,45,72,0.55)}' +
-    '.card:focus .mosaic img{box-shadow:none}';
-  document.head.appendChild(s);
-}
-injectCss();
-
 function ico(name) {
   var s = document.createElementNS(NS, 'svg');
   s.setAttribute('viewBox', '0 0 24 24');
@@ -120,8 +109,13 @@ if (!deviceId) {
   deviceId = 'webos-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
   LS.setItem('museio_device', deviceId);
 }
+var remember = LS.getItem('museio_remember') === '1';
 var session = null;
-try { session = JSON.parse(LS.getItem('museio_session') || 'null'); } catch (e) { session = null; }
+if (remember) {
+  try { session = JSON.parse(LS.getItem('museio_session') || 'null'); } catch (e) { session = null; }
+} else {
+  LS.removeItem('museio_session');
+}
 var quality = LS.getItem('museio_quality') || 'mp3';
 var QUALITIES = ['mp3', 'flac', 'opus'];
 var QNAME = { mp3: 'MP3 320', flac: 'FLAC', opus: 'Opus 128' };
@@ -143,6 +137,28 @@ function removeCountry(code) {
   saveCountries();
 }
 
+/* ---------- outside connections ---------- */
+
+var EXT_HOSTS = ['itunes.apple.com', 'rss.marketingtools.apple.com', 'api.listenbrainz.org', 'api.deezer.com'];
+function parseUrl(u) {
+  var a = document.createElement('a');
+  a.href = u;
+  return a;
+}
+function extUrl(url) {
+  var a = parseUrl(url);
+  if (a.protocol !== 'https:' || EXT_HOSTS.indexOf(a.hostname) < 0) throw new Error('Blocked connection');
+  return url;
+}
+function extFetch(url) {
+  return fetch(extUrl(url), { credentials: 'omit', referrerPolicy: 'no-referrer' });
+}
+function httpsOnly(u) {
+  if (!u) return '';
+  if (u.indexOf('http://') === 0) u = 'https://' + u.slice(7);
+  return u.indexOf('https://') === 0 ? u : '';
+}
+
 function authValue(token) {
   return 'MediaBrowser ' + (token ? 'Token=' + Q + token + Q + ', ' : '') +
     'Client=' + Q + 'Museio' + Q + ', Device=' + Q + 'LG webOS' + Q +
@@ -157,8 +173,31 @@ function normalize(input) {
   return s;
 }
 
+var httpAck = '';
+function isPrivateHost(h) {
+  h = h.toLowerCase();
+  if (h === 'localhost' || /\.local$/.test(h) || h.indexOf('.') < 0) return true;
+  var m = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!m) return false;
+  var a = +m[1];
+  var b = +m[2];
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+function schemeCheck(server) {
+  var a = parseUrl(server);
+  if (!a.hostname) return 'Enter a valid server address';
+  if (a.protocol === 'https:') return '';
+  if (a.protocol !== 'http:') return 'Only http and https addresses are supported';
+  if (!isPrivateHost(a.hostname)) return 'Plain http:// is only allowed for servers on your home network. Use https:// for this server.';
+  if (httpAck !== server) {
+    httpAck = server;
+    return 'Warning: http:// sends your password and session unencrypted over your network. Press the button again to continue.';
+  }
+  return '';
+}
+
 function api(method, path, body, server, token) {
-  var opts = { method: method, headers: { 'Authorization': authValue(token) } };
+  var opts = { method: method, headers: { 'Authorization': authValue(token) }, credentials: 'omit' };
   if (body) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
@@ -375,9 +414,15 @@ var qcTimer = null;
 function loginErr(m) { $('#login-err').textContent = m; }
 function stopQc() { if (qcTimer) { clearInterval(qcTimer); qcTimer = null; } }
 
+function paintRemember() {
+  $('#btn-remember').textContent = 'Remember this TV: ' + (remember ? 'On' : 'Off');
+}
+
 function saveSession(server, a) {
   session = { server: server, userId: a.User.Id, token: a.AccessToken, userName: a.User.Name };
-  LS.setItem('museio_session', JSON.stringify(session));
+  if (remember) LS.setItem('museio_session', JSON.stringify(session));
+  else LS.removeItem('museio_session');
+  $('#pass').value = '';
   history = [];
   enterMain();
 }
@@ -394,6 +439,8 @@ function doLogin() {
   $('#qc-code').textContent = '';
   if (!$('#server').value.trim()) { loginErr('Enter the server address'); return; }
   var server = normalize($('#server').value);
+  var sc = schemeCheck(server);
+  if (sc) { loginErr(sc); return; }
   loginErr('Signing in...');
   checkServer(server).then(function () {
     return api('POST', '/Users/AuthenticateByName', { Username: $('#user').value, Pw: $('#pass').value }, server, null)
@@ -411,6 +458,8 @@ function quickConnect() {
   stopQc();
   if (!$('#server').value.trim()) { loginErr('Enter the server address'); return; }
   var server = normalize($('#server').value);
+  var sc = schemeCheck(server);
+  if (sc) { loginErr(sc); return; }
   loginErr('');
   checkServer(server).then(function () {
     return api('POST', '/QuickConnect/Initiate', null, server, null);
@@ -440,7 +489,9 @@ function quickConnect() {
   });
 }
 
-function logout() {
+function logout(reason) {
+  var s = session;
+  stopQc();
   audio.pause();
   audio.removeAttribute('src');
   queue = [];
@@ -451,9 +502,22 @@ function logout() {
   mixCovers = {};
   mixCache = {};
   recoCache = null;
+  httpAck = '';
   LS.removeItem('museio_session');
   history = [];
   show('login');
+  if (!s) return;
+  if (reason === 'expired') {
+    loginErr('Your session expired. Please sign in again.');
+    return;
+  }
+  loginErr('Signing out...');
+  api('POST', '/Sessions/Logout', null, s.server, s.token).then(function () {
+    loginErr('Signed out.');
+  }).catch(function (e) {
+    if (e && e.code === 401) loginErr('Signed out.');
+    else loginErr('Signed out on this TV, but the server did not confirm it. Remove this device in the Jellyfin dashboard under Devices.');
+  });
 }
 
 /* ---------- charts and recommendations ---------- */
@@ -463,6 +527,7 @@ function jsonp(url) {
     var cb = 'mcb' + Date.now() + Math.floor(Math.random() * 1000);
     var s = document.createElement('script');
     var done = false;
+    var target = extUrl(url);
     function fin() {
       clearTimeout(t);
       try { delete window[cb]; } catch (e) { window[cb] = undefined; }
@@ -486,7 +551,7 @@ function jsonp(url) {
       fin();
       reject(new Error('network'));
     };
-    s.src = url + (url.indexOf('?') < 0 ? '?' : '&') + 'output=jsonp&callback=' + cb;
+    s.src = target + (target.indexOf('?') < 0 ? '?' : '&') + 'output=jsonp&callback=' + cb;
     document.head.appendChild(s);
   });
 }
@@ -501,7 +566,7 @@ function globalChart() {
     if (!d || !d.data || !d.data.length) throw new Error('empty');
     return d.data.map(function (o) { return { title: o.title || '', artist: (o.artist && o.artist.name) || '' }; });
   }).catch(function () {
-    return fetch('https://api.listenbrainz.org/1/stats/sitewide/recordings?range=week&count=100')
+    return extFetch('https://api.listenbrainz.org/1/stats/sitewide/recordings?range=week&count=100')
       .then(function (r) { return r.json(); })
       .then(function (j) {
         return ((j.payload && j.payload.recordings) || []).map(function (o) { return { title: o.track_name || '', artist: o.artist_name || '' }; });
@@ -510,7 +575,8 @@ function globalChart() {
 }
 
 function countryChart(code) {
-  return fetch('https://rss.marketingtools.apple.com/api/v2/' + code.toLowerCase() + '/music/most-played/100/songs.json')
+  if (!/^[A-Za-z]{2}$/.test(code)) return Promise.reject(new Error('Invalid country'));
+  return extFetch('https://rss.marketingtools.apple.com/api/v2/' + code.toLowerCase() + '/music/most-played/100/songs.json')
     .then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
@@ -691,7 +757,7 @@ var tab = 'home';
 var renderToken = 0;
 
 function failed(e, statusEl) {
-  if (e && e.code === 401) { logout(); return; }
+  if (e && e.code === 401) { logout('expired'); return; }
   statusEl.textContent = 'Could not load: ' + (e && e.message);
 }
 
@@ -755,7 +821,7 @@ function fillRow(row, promise, make, token, empty) {
     items.forEach(function (o) { row.appendChild(make(o)); });
   }).catch(function (e) {
     if (token !== renderToken) return;
-    if (e && e.code === 401) { logout(); return; }
+    if (e && e.code === 401) { logout('expired'); return; }
     row.appendChild(el('p', 'info', 'Could not load: ' + (e && e.message)));
   });
 }
@@ -868,24 +934,25 @@ function toggleSub(p) {
   savePods();
 }
 function podFrom(o) {
-  return { id: String(o.collectionId), title: o.collectionName || '', author: o.artistName || '', art: o.artworkUrl600 || o.artworkUrl100 || '' };
+  return { id: String(o.collectionId), title: o.collectionName || '', author: o.artistName || '', art: httpsOnly(o.artworkUrl600 || o.artworkUrl100 || '') };
 }
 function plain(html) {
   try { return new DOMParser().parseFromString(html, 'text/html').body.textContent || ''; } catch (e) { return ''; }
 }
 function podSearch(term) {
-  return fetch('https://itunes.apple.com/search?media=podcast&entity=podcast&limit=25&term=' + enc(term))
+  return extFetch('https://itunes.apple.com/search?media=podcast&entity=podcast&limit=25&term=' + enc(term))
     .then(function (r) { return r.json(); })
     .then(function (j) { return (j.results || []).map(podFrom); });
 }
 function podEpisodes(p) {
-  return fetch('https://itunes.apple.com/lookup?id=' + p.id + '&entity=podcastEpisode&limit=200')
+  if (!/^[0-9]+$/.test(p.id)) return Promise.reject(new Error('Invalid podcast'));
+  return extFetch('https://itunes.apple.com/lookup?id=' + p.id + '&entity=podcastEpisode&limit=200')
     .then(function (r) { return r.json(); })
     .then(function (j) {
-      return (j.results || []).filter(function (o) { return o.episodeUrl; }).map(function (o) {
+      return (j.results || []).filter(function (o) { return httpsOnly(o.episodeUrl); }).map(function (o) {
         return {
           id: 'pod:' + o.trackId, title: o.trackName || 'Episode', artist: p.title,
-          art: o.artworkUrl600 || o.artworkUrl160 || p.art, url: o.episodeUrl,
+          art: httpsOnly(o.artworkUrl600 || o.artworkUrl160 || '') || p.art, url: httpsOnly(o.episodeUrl),
           len: o.trackTimeMillis || 0, date: o.releaseDate ? new Date(o.releaseDate).toLocaleDateString() : '',
           desc: plain(o.description || ''), podcast: true, albumId: ''
         };
@@ -1280,7 +1347,13 @@ initIcons();
 
 $('#btn-login').addEventListener('click', doLogin);
 $('#btn-qc').addEventListener('click', quickConnect);
-$('#btn-signout').addEventListener('click', logout);
+$('#btn-remember').addEventListener('click', function () {
+  remember = !remember;
+  LS.setItem('museio_remember', remember ? '1' : '0');
+  if (!remember) LS.removeItem('museio_session');
+  paintRemember();
+});
+$('#btn-signout').addEventListener('click', function () { logout(); });
 $('#btn-quality').addEventListener('click', function () {
   quality = QUALITIES[(QUALITIES.indexOf(quality) + 1) % QUALITIES.length];
   LS.setItem('museio_quality', quality);
@@ -1326,6 +1399,7 @@ $('#n-fwd10').addEventListener('click', function () { seekBy(10); });
 $('#n-fav').addEventListener('click', toggleFav);
 $('#n-lyrics').addEventListener('click', function () { setLyricsMode(!lyricsMode); });
 
+paintRemember();
 refreshTabs();
 if (session && session.token) {
   history = [];

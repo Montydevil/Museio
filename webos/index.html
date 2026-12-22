@@ -2,6 +2,8 @@
 <html>
 <head>
 <meta charset='utf-8'>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: https://api.deezer.com; style-src 'self' file:; img-src 'self' file: data: https: http:; media-src https: http:; connect-src https: http:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name='referrer' content='no-referrer'>
 <meta name='viewport' content='width=device-width, initial-scale=1'>
 <title>Museio</title>
 <link rel='stylesheet' href='style.css'>
@@ -32,6 +34,7 @@
     <div class='row'>
       <button id='btn-login' class='pill glass'>Sign in</button>
       <button id='btn-qc' class='pill glass'>Quick Connect</button>
+      <button id='btn-remember' class='pill glass'>Remember this TV: Off</button>
     </div>
     <p id='qc-code' class='info'></p>
     <p id='login-err' class='err'></p>

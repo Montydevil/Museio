@@ -38,7 +38,7 @@ jobs:
           echo "Version: $V"
           echo "version=$V" >> "$GITHUB_OUTPUT"
       - name: Install webOS CLI
-        run: sudo npm install -g @webos-tools/cli
+        run: sudo npm install -g @webos-tools/cli@3.2.6
       - name: Set app version and icons
         env:
           VERSION: ${{ steps.ver.outputs.version }}
