@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>Museio</title>
+<link rel='stylesheet' href='style.css'>
+</head>
+<body>
+
+<div id='login' class='view hidden'>
+  <h1>Museio</h1>
+  <input id='server' type='text' placeholder='Server address'>
+  <input id='user' type='text' placeholder='Username'>
+  <input id='pass' type='password' placeholder='Password'>
+  <div class='row'>
+    <button id='btn-login'>Sign in</button>
+    <button id='btn-qc'>Quick Connect</button>
+  </div>
+  <p id='qc-code' class='info'></p>
+  <p id='login-err' class='err'></p>
+</div>
+
+<div id='home' class='view hidden'>
+  <div class='bar'>
+    <h2>Museio</h2>
+    <button class='tab' data-tab='playlists'>Playlists</button>
+    <button class='tab' data-tab='recent'>Recent</button>
+    <button class='tab' data-tab='random'>Random</button>
+    <span class='grow'></span>
+    <button id='btn-quality'>Quality</button>
+    <button id='btn-signout'>Sign out</button>
+  </div>
+  <p id='status' class='info'></p>
+  <div id='grid' class='grid'></div>
+</div>
+
+<div id='detail' class='view hidden'>
+  <div class='head'>
+    <img id='d-art' alt=''>
+    <div>
+      <h2 id='d-title'></h2>
+      <p id='d-sub' class='info'></p>
+      <div class='row'>
+        <button id='d-play'>Play</button>
+        <button id='d-shuffle'>Shuffle</button>
+        <button id='d-back'>Back</button>
+      </div>
+    </div>
+  </div>
+  <p id='d-status' class='info'></p>
+  <div id='d-list' class='list'></div>
+</div>
+
+<div id='now' class='view hidden'>
+  <div class='now-left'>
+    <img id='n-art' alt=''>
+    <h2 id='n-title'></h2>
+    <p id='n-artist' class='info'></p>
+    <div class='progress'><div id='n-fill'></div></div>
+    <div class='times'><span id='n-pos'>0:00</span><span id='n-dur'>0:00</span></div>
+    <div class='row'>
+      <button id='n-back10'>-10s</button>
+      <button id='n-prev'>Prev</button>
+      <button id='n-play'>Play</button>
+      <button id='n-next'>Next</button>
+      <button id='n-fwd10'>+10s</button>
+      <button id='n-close'>Back</button>
+    </div>
+  </div>
+  <div id='lyrics' class='lyrics'></div>
+</div>
+
+<button id='mini' class='mini hidden'>
+  <span id='mini-title'></span>
+</button>
+
+<script src='app.js'></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "id": "app.museio.webos",
+  "version": "0.5.0",
+  "vendor": "Museio",
+  "type": "web",
+  "main": "index.html",
+  "title": "Museio",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true
+}
