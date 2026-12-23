@@ -50,9 +50,7 @@ android {
             signingConfigs.findByName("museio")?.let { signingConfig = it }
         }
         getByName("release") {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            isMinifyEnabled = false
             signingConfigs.findByName("museio")?.let { signingConfig = it }
         }
     }
