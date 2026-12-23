@@ -286,7 +286,7 @@ private fun TrackMenuSheet(vm: MainVM, track: MenuTrack?, onClose: () -> Unit) {
                     MenuRow(Icons.Filled.Person, "Go to artists", artists.isNotEmpty()) {
                         if (artists.size == 1) goArtist(artists[0]) else page = MenuPage.ARTISTS
                         }
-                        if (!vm.offline && !vm.dl.isDownloaded(trackId)) {
+                        if (!Platform.tv && !vm.offline && !vm.dl.isDownloaded(trackId)) {
                             MenuRow(Icons.Filled.Download, "Download Track") { downloading = true }
                         }
                 }

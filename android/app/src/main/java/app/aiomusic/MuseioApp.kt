@@ -9,6 +9,7 @@ import okhttp3.OkHttpClient
 class MuseioApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
+        Platform.tv = packageName.startsWith("app.museio.tv")
         Net.load(this)
         Thread {
             Updater.cleanup(this)
