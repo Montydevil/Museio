@@ -737,7 +737,7 @@ fun MainScaffold(vm: MainVM) {
                 }
             }
         }
-        PlayerHost(vm)
+        if (!Platform.tv) PlayerHost(vm)
     }
 }
 
