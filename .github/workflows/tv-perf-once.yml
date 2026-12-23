@@ -1,0 +1,35 @@
+name: tv-perf-once
+on:
+  workflow_dispatch:
+  push:
+    branches: [debug]
+    paths: ['.github/workflows/tv-perf-once.yml']
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: debug
+          fetch-depth: 0
+      - name: TV player performance tweaks
+        run: |
+          set -euo pipefail
+          F=android/app/src/main/java/app/aiomusic/TvNowPlaying.kt
+          python3 - <<'PY'
+          p = 'android/app/src/main/java/app/aiomusic/TvNowPlaying.kt'
+          s = open(p, encoding='utf-8').read()
+          assert s.count('delay(200)') == 1, 'tick delay not found once'
+          assert s.count('remember(lines, vm.position)') == 1, 'lyrics remember not found once'
+          s = s.replace('delay(200)', 'delay(500)')
+          s = s.replace('remember(lines, vm.position)', 'remember(lines)')
+          assert s.count('{') == s.count('}'), 'unbalanced braces'
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add "$F"
+          git commit -m "Google TV: slower player tick and no per-tick recomposition of lyrics scope"
+          git push origin HEAD:debug
