@@ -1391,7 +1391,38 @@ $('#d-sub-btn').addEventListener('click', function () {
 $('#mini-open').addEventListener('click', function () { if (current !== 'now') go('now'); });
 $('#mini-play').addEventListener('click', toggle);
 $('#n-play').addEventListener('click', toggle);
-$('#n-seek').addEventListener('click', toggle);
+
+var seekBtn = $('#n-seek');
+var seekDrag = false;
+function pointerSeek(e) {
+  var d = trackDurSec();
+  if (!d) return;
+  var r = seekBtn.getBoundingClientRect();
+  var f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  if (seekTimer) { clearTimeout(seekTimer); seekTimer = null; }
+  seekTarget = Math.min(f * d, Math.max(0, d - 1));
+  previewSeek();
+}
+seekBtn.addEventListener('mousedown', function (e) {
+  if (!queue[qi]) return;
+  seekDrag = true;
+  pointerSeek(e);
+  e.preventDefault();
+});
+document.addEventListener('mousemove', function (e) {
+  if (seekDrag) pointerSeek(e);
+});
+document.addEventListener('mouseup', function () {
+  if (!seekDrag) return;
+  seekDrag = false;
+  var s = seekTarget;
+  seekTarget = null;
+  if (s !== null) seekTo(s);
+});
+seekBtn.addEventListener('click', function (e) {
+  if (e.detail === 0) toggle();
+});
+
 $('#n-next').addEventListener('click', function () { next(false); });
 $('#n-prev').addEventListener('click', prev);
 $('#n-back10').addEventListener('click', function () { seekBy(-10); });
