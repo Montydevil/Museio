@@ -171,7 +171,7 @@ fun TvNowPlaying(vm: MainVM) {
     LaunchedEffect(Unit) {
         while (true) {
             vm.tick()
-            delay(200)
+            delay(500)
         }
     }
 
@@ -269,7 +269,7 @@ fun TvNowPlaying(vm: MainVM) {
                         )
                     } else {
                         val synced = lines.any { it.startMs >= 0 }
-                        val cur by remember(lines, vm.position) {
+                        val cur by remember(lines) {
                             derivedStateOf {
                                 if (synced) lines.indexOfLast { it.startMs in 0..vm.position } else -1
                             }
