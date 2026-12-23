@@ -17,6 +17,7 @@ var ICONS = {
   home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
   explore: 'M12 10.9c-.61 0-1.1.49-1.1 1.1s.49 1.1 1.1 1.1c.61 0 1.1-.49 1.1-1.1s-.49-1.1-1.1-1.1zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19z',
   list: 'M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z',
+  lib: 'M20 2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 5h-3v5.5c0 1.38-1.12 2.5-2.5 2.5S10 13.88 10 12.5s1.12-2.5 2.5-2.5c.57 0 1.08.19 1.5.51V5h4v2zM4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6z',
   pod: 'M14 12c0 .74-.4 1.38-1 1.72V22h-2v-8.28c-.6-.34-1-.98-1-1.72 0-1.1.9-2 2-2s2 .9 2 2zm-2-6c-3.31 0-6 2.69-6 6 0 1.74.75 3.31 1.94 4.4l1.42-1.42C8.54 14.2 8 13.16 8 12c0-2.21 1.79-4 4-4s4 1.79 4 4c0 1.16-.54 2.2-1.36 2.98l1.42 1.42C17.25 15.31 18 13.74 18 12c0-3.31-2.69-6-6-6zm0-4C6.48 2 2 6.48 2 12c0 2.8 1.15 5.33 3.01 7.14l1.42-1.42C4.93 16.27 4 14.25 4 12c0-4.41 3.59-8 8-8s8 3.59 8 8c0 2.25-.93 4.27-2.43 5.72l1.42 1.42C20.85 17.33 22 14.8 22 12c0-5.52-4.48-10-10-10z',
   fav: 'M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z',
   favo: 'M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z',
@@ -25,7 +26,7 @@ var ICONS = {
   check: 'M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z',
   refresh: 'M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
   search: 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
-  lyrics: 'M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-3 12H7v-2h10v2zm0-3H7V9h10v2zm0-3H7V6h10v2z'
+  lyrics: 'M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z'
 };
 
 var COUNTRY_LIST = 'AE:United Arab Emirates|AL:Albania|AM:Armenia|AO:Angola|AR:Argentina|AT:Austria|AU:Australia|AZ:Azerbaijan|BA:Bosnia and Herzegovina|BE:Belgium|BG:Bulgaria|BH:Bahrain|BO:Bolivia|BR:Brazil|BY:Belarus|CA:Canada|CH:Switzerland|CL:Chile|CN:China|CO:Colombia|CR:Costa Rica|CY:Cyprus|CZ:Czechia|DE:Germany|DK:Denmark|DO:Dominican Republic|DZ:Algeria|EC:Ecuador|EE:Estonia|EG:Egypt|ES:Spain|FI:Finland|FR:France|GB:United Kingdom|GE:Georgia|GH:Ghana|GR:Greece|GT:Guatemala|HK:Hong Kong|HN:Honduras|HR:Croatia|HU:Hungary|ID:Indonesia|IE:Ireland|IL:Israel|IN:India|IQ:Iraq|IS:Iceland|IT:Italy|JM:Jamaica|JO:Jordan|JP:Japan|KE:Kenya|KR:South Korea|KW:Kuwait|KZ:Kazakhstan|LB:Lebanon|LK:Sri Lanka|LT:Lithuania|LU:Luxembourg|LV:Latvia|MA:Morocco|MD:Moldova|MK:North Macedonia|MT:Malta|MX:Mexico|MY:Malaysia|NG:Nigeria|NI:Nicaragua|NL:Netherlands|NO:Norway|NP:Nepal|NZ:New Zealand|OM:Oman|PA:Panama|PE:Peru|PH:Philippines|PK:Pakistan|PL:Poland|PT:Portugal|PY:Paraguay|QA:Qatar|RO:Romania|RS:Serbia|RU:Russia|SA:Saudi Arabia|SE:Sweden|SG:Singapore|SI:Slovenia|SK:Slovakia|SN:Senegal|SV:El Salvador|TH:Thailand|TN:Tunisia|TR:Turkey|TT:Trinidad and Tobago|TW:Taiwan|TZ:Tanzania|UA:Ukraine|UG:Uganda|US:United States|UY:Uruguay|UZ:Uzbekistan|VE:Venezuela|VN:Vietnam|ZA:South Africa|ZW:Zimbabwe';
@@ -322,7 +323,7 @@ function focusFirst() {
   var list = focusables();
   var pick = null;
   if (current === 'main') {
-    pick = list.filter(function (e) { return e.classList.contains('card') || e.tagName === 'INPUT'; })[0];
+    pick = list.filter(function (e) { return e.classList.contains('card') || e.classList.contains('lead') || e.tagName === 'INPUT'; })[0];
   } else if (current === 'now') {
     pick = lyricsMode ? $('#gback') : $('#n-play');
   }
@@ -496,6 +497,7 @@ function logout(reason) {
   audio.removeAttribute('src');
   queue = [];
   qi = -1;
+  shuffleAll.on = false;
   renderQueue();
   hasTrack = false;
   session = null;
@@ -751,10 +753,20 @@ function mixCard(key, title, sub, colors, onclick) {
   return b;
 }
 
+function addMixes(row) {
+  row.appendChild(mixCard('reco', 'Recommended for You', 'From your library', MIX_RECO, function () { openMix('reco'); }));
+  row.appendChild(mixCard('global', 'Trending - Global', 'Top charts', MIX_GLOBAL, function () { openMix('global'); }));
+  countries.forEach(function (c) {
+    row.appendChild(mixCard('c_' + c, 'Trending - ' + countryName(c), c, MIX_COUNTRY, function () { openMix('country', c); }));
+  });
+  row.appendChild(card('', 'Add country', 'Trending chart', function () { loadTab('countries'); }, 'add'));
+}
+
 /* ---------- main tabs ---------- */
 
 var tab = 'home';
 var renderToken = 0;
+var libStatusEl = null;
 
 function failed(e, statusEl) {
   if (e && e.code === 401) { logout('expired'); return; }
@@ -800,12 +812,20 @@ function fetchItems(extra) {
     .then(function (r) { return r.Items || []; });
 }
 
+function favArtists() {
+  return S('GET', '/Artists?userId=' + session.userId + '&Filters=IsFavorite&Recursive=true&SortBy=SortName&SortOrder=Ascending&ImageTypeLimit=1&EnableImageTypes=Primary')
+    .then(function (r) { return r.Items || []; });
+}
+
 function albumCard(o) {
   var artist = o.AlbumArtist || (o.Artists && o.Artists[0]) || '';
   return card(img(o.Id), o.Name, artist, function () { openDetail(o, false); });
 }
 function playlistCard(o) {
   return card(img(o.Id), o.Name, (o.ChildCount || 0) + ' tracks', function () { openDetail(o, true); });
+}
+function artistCard(o) {
+  return card(img(o.Id), o.Name, 'Artist', function () { openDetail(o, false, true); });
 }
 function podCard(p) {
   return card(p.art, p.title, p.author, function () { openPodcast(p); });
@@ -841,18 +861,33 @@ function loadTab(t) {
   views.main.scrollTop = 0;
 
   if (t === 'home') {
-    fillRow(section('Recently added'), fetchItems('IncludeItemTypes=MusicAlbum&SortBy=DateCreated&SortOrder=Descending&Limit=20'), albumCard, token, 'No albums yet');
+    addMixes(section('Mixes for you'));
     fillRow(section('Playlists'), fetchItems('IncludeItemTypes=Playlist&SortBy=SortName&SortOrder=Ascending&Fields=ChildCount').then(onlyAudioPlaylists), playlistCard, token, 'No playlists yet');
     podsRow(section('Your podcasts'));
   } else if (t === 'discover') {
-    var mixes = section('Mixes for you');
-    mixes.appendChild(mixCard('reco', 'Recommended for You', 'From your library', MIX_RECO, function () { openMix('reco'); }));
-    mixes.appendChild(mixCard('global', 'Trending - Global', 'Top charts', MIX_GLOBAL, function () { openMix('global'); }));
-    countries.forEach(function (c) {
-      mixes.appendChild(mixCard('c_' + c, 'Trending - ' + countryName(c), c, MIX_COUNTRY, function () { openMix('country', c); }));
-    });
-    mixes.appendChild(card('', 'Add country', 'Trending chart', function () { loadTab('countries'); }, 'add'));
+    addMixes(section('Mixes for you'));
     fillRow(section('Discover albums'), fetchItems('IncludeItemTypes=MusicAlbum&SortBy=Random&Limit=30'), albumCard, token, 'Nothing to discover yet');
+  } else if (t === 'library') {
+    var lead = el('div', 'row');
+    var shuf = el('button', 'pill glass lead');
+    shuf.appendChild(ico('shuffle'));
+    shuf.appendChild(document.createTextNode('Shuffle play all'));
+    shuf.addEventListener('click', startShuffleAll);
+    lead.appendChild(shuf);
+    content.appendChild(lead);
+    libStatusEl = el('p', 'info', '');
+    content.appendChild(libStatusEl);
+    fillRow(section('Favourite artists'), favArtists(), artistCard, token, 'No favourite artists yet');
+    fillRow(section('Favourite albums'), fetchItems('IncludeItemTypes=MusicAlbum&Filters=IsFavorite&SortBy=SortName&SortOrder=Ascending'), albumCard, token, 'No favourite albums yet');
+    fillRow(section('Favourite playlists'), fetchItems('IncludeItemTypes=Playlist&Filters=IsFavorite&SortBy=SortName&SortOrder=Ascending&Fields=ChildCount').then(onlyAudioPlaylists), playlistCard, token, 'No favourite playlists yet');
+    var favSongs = [];
+    fillRow(section('Favourite songs', true), fetchItems('IncludeItemTypes=Audio&Filters=IsFavorite&SortBy=SortName&SortOrder=Ascending&Limit=300').then(function (items) {
+      favSongs = items.map(toTrack);
+      return favSongs;
+    }), function (tr) {
+      var i = favSongs.indexOf(tr);
+      return card(img(tr.albumId), tr.title, tr.artist, function () { playQueue(favSongs, i, 'Favourite songs'); go('now'); });
+    }, token, 'No favourite songs yet');
   } else if (t === 'countries') {
     var cs = el('div', 'search');
     var ci = el('input');
@@ -1023,7 +1058,7 @@ function fillDetailList() {
   });
 }
 
-function openDetail(o, isPlaylist) {
+function openDetail(o, isPlaylist, isArtist) {
   detailPod = null;
   detailRemove = null;
   detailLabel = o.Name || '';
@@ -1031,15 +1066,20 @@ function openDetail(o, isPlaylist) {
   $('#d-sub-btn').classList.add('hidden');
   $('#d-shuffle').classList.remove('hidden');
   $('#d-title').textContent = o.Name || '';
-  $('#d-sub').textContent = isPlaylist ? 'Playlist' : (o.AlbumArtist || '');
+  $('#d-sub').textContent = isArtist ? 'Artist' : (isPlaylist ? 'Playlist' : (o.AlbumArtist || ''));
   $('#d-art').src = img(o.Id);
   $('#d-list').textContent = '';
   $('#d-status').textContent = 'Loading...';
   detailTracks = [];
   go('detail');
-  var path = isPlaylist
-    ? '/Playlists/' + o.Id + '/Items?userId=' + session.userId + '&Limit=2000'
-    : '/Items?userId=' + session.userId + '&ParentId=' + o.Id + '&IncludeItemTypes=Audio&Recursive=true&SortBy=ParentIndexNumber,IndexNumber,SortName&SortOrder=Ascending';
+  var path;
+  if (isArtist) {
+    path = '/Items?userId=' + session.userId + '&ArtistIds=' + o.Id + '&IncludeItemTypes=Audio&Recursive=true&SortBy=Album,ParentIndexNumber,IndexNumber,SortName&SortOrder=Ascending';
+  } else if (isPlaylist) {
+    path = '/Playlists/' + o.Id + '/Items?userId=' + session.userId + '&Limit=2000';
+  } else {
+    path = '/Items?userId=' + session.userId + '&ParentId=' + o.Id + '&IncludeItemTypes=Audio&Recursive=true&SortBy=ParentIndexNumber,IndexNumber,SortName&SortOrder=Ascending';
+  }
   S('GET', path).then(function (r) {
     detailTracks = (r.Items || []).map(toTrack);
     $('#d-status').textContent = detailTracks.length + ' tracks';
@@ -1117,6 +1157,7 @@ var fav = false;
 var baseSec = 0;
 var seekTarget = null;
 var seekTimer = null;
+var shuffleAll = { on: false, seen: {}, loading: false };
 
 audio.addEventListener('ended', function () { next(true); });
 audio.addEventListener('timeupdate', onTime);
@@ -1152,12 +1193,58 @@ function markQueue() {
 }
 
 function playQueue(list, i, label) {
+  shuffleAll.on = false;
   queue = list.slice();
   queueLabel = label || '';
   qi = i;
   renderQueue();
   playAt(i);
 }
+
+function randomBatch() {
+  return S('GET', '/Items?userId=' + session.userId + '&Recursive=true&IncludeItemTypes=Audio&SortBy=Random&Limit=150').then(function (r) {
+    var out = [];
+    (r.Items || []).forEach(function (o) {
+      if (!shuffleAll.seen[o.Id]) {
+        shuffleAll.seen[o.Id] = 1;
+        out.push(toTrack(o));
+      }
+    });
+    return out;
+  });
+}
+function startShuffleAll() {
+  if (libStatusEl) libStatusEl.textContent = 'Shuffling your library...';
+  shuffleAll = { on: false, seen: {}, loading: false };
+  randomBatch().then(function (list) {
+    if (!list.length) {
+      if (libStatusEl) libStatusEl.textContent = 'There are no songs in your library';
+      return;
+    }
+    if (libStatusEl) libStatusEl.textContent = '';
+    playQueue(list, 0, 'Shuffle all');
+    shuffleAll.on = true;
+    go('now');
+  }).catch(function (e) {
+    if (e && e.code === 401) { logout('expired'); return; }
+    if (libStatusEl) libStatusEl.textContent = 'Could not shuffle: ' + (e && e.message);
+  });
+}
+function topUpShuffle() {
+  if (!shuffleAll.on || shuffleAll.loading || queue.length - qi > 15) return;
+  shuffleAll.loading = true;
+  randomBatch().then(function (list) {
+    if (list.length) return list;
+    shuffleAll.seen = {};
+    return randomBatch();
+  }).then(function (list) {
+    shuffleAll.loading = false;
+    if (!shuffleAll.on || !list.length) return;
+    queue = queue.concat(list);
+    renderQueue();
+  }).catch(function () { shuffleAll.loading = false; });
+}
+
 function playAt(i) {
   if (i < 0 || i >= queue.length) return;
   qi = i;
@@ -1173,6 +1260,7 @@ function playAt(i) {
   updateMeta(t);
   loadLyrics(t);
   loadFav(t);
+  topUpShuffle();
 }
 function next(auto) {
   if (qi + 1 < queue.length) playAt(qi + 1);
