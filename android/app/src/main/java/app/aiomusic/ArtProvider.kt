@@ -64,6 +64,7 @@ class ArtProvider : ContentProvider() {
 
     companion object {
         private const val MAX_BYTES = 8L * 1024 * 1024
+        private const val MAX_DIR_BYTES = 40L * 1024 * 1024
         private const val MAX_HOPS = 3
         private const val MAX_KNOWN = 3000
         private const val MAX_TITLE = 40
@@ -136,16 +137,29 @@ class ArtProvider : ContentProvider() {
                         throw e
                     }
                     Logs.va("Artwork fetched in ${System.currentTimeMillis() - t0} ms")
-                } else if (!quiet) {
-                    Logs.va("Artwork served from cache")
+                } else {
+                    f.setLastModified(System.currentTimeMillis())
+                    if (!quiet) Logs.va("Artwork served from cache")
                 }
             }
             return f
         }
 
         private fun trim(dir: File) {
-            val files = dir.listFiles()
-            if (files != null && files.size > 400) files.forEach { it.delete() }
+            val files = dir.listFiles() ?: return
+            var total = files.sumOf { it.length() }
+            if (total <= MAX_DIR_BYTES) return
+            val goal = MAX_DIR_BYTES * 3 / 4
+            for (f in files.sortedBy { it.lastModified() }) {
+                if (total <= goal) break
+                val n = f.length()
+                if (f.delete()) total -= n
+            }
+        }
+
+        fun trimAll(ctx: Context) {
+            val dir = File(ctx.cacheDir, "autoart")
+            if (dir.isDirectory) trim(dir)
         }
 
         private fun isKnownExternal(ctx: Context, raw: String): Boolean {
