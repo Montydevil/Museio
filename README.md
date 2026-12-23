@@ -1,8 +1,17 @@
 # Museio
 
-Museio is an Android music player for your own Jellyfin music library. Sign in to your server, and Museio streams your collection with a polished player, synced lyrics, Chromecast output, offline downloads, podcasts and a home-screen widget.
+Museio is a music player for your own Jellyfin music library. Sign in to your server, and Museio streams your collection with a polished player, synced lyrics, Chromecast output, offline downloads, podcasts and a home-screen widget on Android, with matching apps for Google TV and LG webOS TVs.
 
 > **100% vibe coded.** Every line of this app was written by AI, guided by prompts, with no hand-written code. It is a personal project, so expect rough edges and bugs, and do not rely on it for anything critical.
+
+## Devices
+
+| Device | App | Release file |
+| --- | --- | --- |
+| Android phones and tablets (Android 8.0 or newer) | Museio (`app.museio`) | `museio-<version>.apk` |
+| Android Auto | Museio, through the phone app | Included in the phone app |
+| Google TV and Android TV | Museio TV (`app.museio.tv`) | `museio-google-tv-<version>.apk` |
+| LG webOS TVs | Museio for webOS | `museio-lg-webos-<version>.ipk` |
 
 ## What it does
 
@@ -51,6 +60,7 @@ Museio is an Android music player for your own Jellyfin music library. Sign in t
 - Full-screen player that tints itself from the album art, with a dark, glassy look
 - Tap the artwork to open synced lyrics, which fill the screen width
 - Stream quality (codec, bitrate and sample rate) shown under the artwork
+- Shuffle and repeat
 - Queue button on the right, with a queue you can reorder by dragging
 - Your queue, current song and position are kept when you switch output devices or close and reopen the app
 - Track menu on the player, in track lists and on search results: add to a playlist or the queue, download the track, and go to the album or artist. Long-press a track in a list to open it
@@ -70,6 +80,35 @@ Museio is an Android music player for your own Jellyfin music library. Sign in t
 - Recent albums in the larger sizes, and tapping one opens it in the app
 - Follows the system light and dark theme, and tints itself from the album art while playing
 
+### Android Auto
+
+- Browse your library from the car display
+- Discover section under Playlists with Recommended and Trending playlists
+
+### Google TV and Android TV
+
+- Appears in the TV launcher and is built for a remote control
+- Sign in with Quick Connect or a username and password, with the login screen adjusted for the on-screen keyboard
+- Browse and search albums, artists, playlists and podcasts, with Home, Search and Library tabs
+- Side-by-side player panel next to every screen, with artwork, title, artist, progress, favourite, previous, play/pause and next. Select the artwork to open the full player
+- Full-screen player with large artwork, stream quality, shuffle, previous, play/pause, next, repeat and a lyrics button, with Back in the top-left corner
+- Synced lyrics shown beside the player
+- Progress bar you can seek with the remote: left and right move 10 seconds, and holding moves 30 seconds
+- Remote-friendly navigation with a visible selector on every control
+- Artwork caches are capped to keep memory and storage use low
+
+### LG webOS
+
+- Sign in to your Jellyfin server, with an optional stored login and server sign-out
+- Home with Discover mixes (Recommended, Global and per-country Trending) shown with cover art, plus Playlists and Podcasts
+- Library tab with favourites and Shuffle play all
+- Search and browse albums, artists, playlists and podcasts
+- Now Playing with queue underneath, favourite, previous, play/pause, next and a lyrics button
+- Full-screen synced lyrics mode
+- Seek with the remote, or click or drag the progress bar with the Magic Remote pointer
+- Podcast skip-back and skip-forward buttons
+- Frosted mini player and a back button on every screen
+
 ### Other
 
 - Automatic reconnect to the server every 30 seconds for 5 minutes, with a notification if it stays unreachable
@@ -78,20 +117,32 @@ Museio is an Android music player for your own Jellyfin music library. Sign in t
 
 ## Install
 
-Download the latest APK from the Releases page and install it. Android may ask you to allow installs from your browser or file manager. Google Play Protect may also ask you to scan the app, because it is not from the Play Store.
+Download the file for your device from the Releases page.
+
+### Android phone or tablet
+
+Install `museio-<version>.apk`. Android may ask you to allow installs from your browser or file manager. Google Play Protect may also ask you to scan the app, because it is not from the Play Store.
 
 Museio needs Android 8.0 or newer and has been tested on Android 17. Blurred lyrics transitions need Android 12 or newer. On older versions they fade instead.
 
+### Google TV and Android TV
+
+Install `museio-google-tv-<version>.apk` on the TV, for example with a file manager app or `adb install`. The TV app installs alongside the phone app as `app.museio.tv`.
+
+### LG webOS TV
+
+Install `museio-lg-webos-<version>.ipk` on a TV in developer mode, for example with the webOS CLI: `ares-install museio-lg-webos-<version>.ipk`.
+
 ## Build and release
 
-The app is in `android/` (Kotlin and Jetpack Compose, app ID `app.museio`). Pushes that touch `android/` build a debug APK in GitHub Actions, which is saved as the `aiomusic-debug-apk` artifact on the run. The debug build installs alongside the release app as `app.museio.debug`.
+The Android apps are in `android/` (Kotlin and Jetpack Compose) as two flavors: `mobile` (app ID `app.museio`) and `tv` (app ID `app.museio.tv`). The LG webOS app is in `webos/`. Pushes that touch these folders build debug versions in GitHub Actions. The debug builds install alongside the release apps as `app.museio.debug` and `app.museio.tv.debug`.
 
 To publish a release, either:
 
-- Open Actions, choose "Release Museio APK", click Run workflow and enter a version such as `0.3.0`
-- Or push a tag that starts with `v`, such as `v0.3.0`, and the version is taken from the tag
+- Open Actions, choose "Release Museio APK", "Release Museio Google TV APK" or "Release Museio LG webOS IPK", click Run workflow and enter a version such as `0.3.0`
+- Or push a tag that starts with `v`, such as `v0.3.0`, which runs all three workflows and takes the version from the tag
 
-The workflow builds and signs the APK, checks it, and attaches it to a new GitHub release.
+The workflows build the apps, sign and check the APKs, and attach every file to the same GitHub release.
 
 Signing uses four repository secrets: `KEYSTORE_B64` (the base64-encoded keystore), `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Keep a backup of the keystore, because apps signed with a different key cannot update over existing installs.
 
@@ -99,5 +150,6 @@ To build locally you need JDK 17 and Gradle 9.9.4:
 
 ```bash
 cd android
-gradle assembleDebug
+gradle assembleMobileDebug
+gradle assembleTvDebug
 ```
