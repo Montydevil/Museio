@@ -506,23 +506,25 @@ fun SettingsScreen(vm: MainVM) {
         Spacer(Modifier.height(20.dp))
         AppearanceSection()
         Spacer(Modifier.height(20.dp))
-        Text("Offline", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Offline mode", fontSize = 17.sp)
-                Text(
-                    "Uses no network. Only downloaded music is shown and played.",
-                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        if (!Platform.tv) {
+            Text("Offline", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Offline mode", fontSize = 17.sp)
+                    Text(
+                        "Uses no network. Only downloaded music is shown and played.",
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = vm.offline, onCheckedChange = { vm.switchOffline(it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = acc),
                 )
             }
-            Switch(
-                checked = vm.offline, onCheckedChange = { vm.switchOffline(it) },
-                colors = SwitchDefaults.colors(checkedTrackColor = acc),
-            )
+            val dlSize = remember(vm.dl.albums) { fmtSize(vm.dl.sizeBytes()) }
+            NavRow("Downloads", "${vm.dl.albums.size} album(s), $dlSize") { vm.showDownloads = true }
+            Spacer(Modifier.height(20.dp))
         }
-        val dlSize = remember(vm.dl.albums) { fmtSize(vm.dl.sizeBytes()) }
-        NavRow("Downloads", "${vm.dl.albums.size} album(s), $dlSize") { vm.showDownloads = true }
-        Spacer(Modifier.height(20.dp))
         Text("Trending", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Text(
             "Pick a country to see its chart on Listen Now. Museio asks the chart provider for only that country and sends nothing else. Your country and listening history stay on this device.",
@@ -889,86 +891,91 @@ fun HomeScreen(vm: MainVM) {
     }
     var refreshing by remember { mutableStateOf(false) }
     val homeState = androidx.compose.foundation.lazy.rememberLazyListState()
-    Column(Modifier.fillMaxSize()) {
-    HomeHeader(homeState, vm.store.server, vm = vm)
-    PullToRefreshBox(
-        isRefreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            vm.loadRows(true)
-            scope.launch {
-                delay(1500)
-                refreshing = false
+    val homeList: @Composable () -> Unit = {
+        ScrollbarLazyColumn(Modifier.fillMaxSize(), state = homeState, contentPadding = PaddingValues(bottom = 16.dp)) {
+            if (vm.offline) {
+                item { Text("Offline mode. Showing downloads only.", color = acc, modifier = Modifier.padding(horizontal = 16.dp)) }
             }
-        },
-        modifier = Modifier.weight(1f).fillMaxWidth(),
-    ) {
-    ScrollbarLazyColumn(Modifier.fillMaxSize(), state = homeState, contentPadding = PaddingValues(bottom = 16.dp)) {
-        if (vm.offline) {
-            item { Text("Offline mode. Showing downloads only.", color = acc, modifier = Modifier.padding(horizontal = 16.dp)) }
-        }
-        if (vm.status.isNotEmpty()) {
-            item { Text(vm.status, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
-        }
-        item {
-            Column(Modifier.fillMaxWidth()) {
-                SectionHeader("Discover")
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(mixes) { m ->
-                        MixCard(m.info.name, m.tracks.size, m.tracks.map { it.cover }.distinct().take(4)) { vm.playlist = m }
-                    }
-                }
+            if (vm.status.isNotEmpty()) {
+                item { Text(vm.status, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
             }
-        }
-        if (vm.playlists.isNotEmpty()) {
             item {
                 Column(Modifier.fillMaxWidth()) {
-                    SectionHeader("Playlists", "See all") { SeeAllNav.kind = "playlists" }
-                    PlaylistsRow(vm) { p -> vm.openPlaylist(p) }
-                }
-            }
-        }
-        if (!vm.offline) {
-            item {
-                Column(Modifier.fillMaxWidth()) {
-                    SectionHeader("Podcasts", "Find") { PodcastNav.showSearch() }
-                    PodcastsRow()
-                }
-            }
-        }
-        if (top.isNotEmpty()) {
-            item {
-                Column(Modifier.fillMaxWidth()) {
-                    SectionHeader("Favourite Artists", "See all") { SeeAllNav.kind = "artists" }
+                    SectionHeader("Discover")
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(top) { a -> ArtistCard(a) { openArtistPage(scope, vm, jelly, a) } }
+                        items(mixes) { m ->
+                            MixCard(m.info.name, m.tracks.size, m.tracks.map { it.cover }.distinct().take(4)) { vm.playlist = m }
+                        }
                     }
                 }
             }
-        }
-        if (sections.isEmpty()) {
-            item {
-                Text(
-                    if (vm.offline) "Nothing downloaded yet. Turn off offline mode, open an album and tap Download."
-                    else if (vm.loadingHome) "Loading..."
-                    else "No favourite albums yet. Open an album and tap the heart.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
-                )
-                if (vm.error.isNotEmpty()) Text(vm.error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+            if (vm.playlists.isNotEmpty()) {
+                item {
+                    Column(Modifier.fillMaxWidth()) {
+                        SectionHeader("Playlists", "See all") { SeeAllNav.kind = "playlists" }
+                        PlaylistsRow(vm) { p -> vm.openPlaylist(p) }
+                    }
+                }
             }
-        }
-        items(sections) { (title, list) ->
-            if (title == "Favourite Albums") {
-                SectionHeader(title, "See all") { SeeAllNav.kind = "favourites" }
-            } else {
-                Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 8.dp))
+            if (!vm.offline) {
+                item {
+                    Column(Modifier.fillMaxWidth()) {
+                        SectionHeader("Podcasts", "Find") { PodcastNav.showSearch() }
+                        PodcastsRow()
+                    }
+                }
             }
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(list) { AlbumCard(it) { vm.openAlbum(it) } }
+            if (top.isNotEmpty()) {
+                item {
+                    Column(Modifier.fillMaxWidth()) {
+                        SectionHeader("Favourite Artists", "See all") { SeeAllNav.kind = "artists" }
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            items(top) { a -> ArtistCard(a) { openArtistPage(scope, vm, jelly, a) } }
+                        }
+                    }
+                }
+            }
+            if (sections.isEmpty()) {
+                item {
+                    Text(
+                        if (vm.offline) "Nothing downloaded yet. Turn off offline mode, open an album and tap Download."
+                        else if (vm.loadingHome) "Loading..."
+                        else "No favourite albums yet. Open an album and tap the heart.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
+                    )
+                    if (vm.error.isNotEmpty()) Text(vm.error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                }
+            }
+            items(sections) { (title, list) ->
+                if (title == "Favourite Albums") {
+                    SectionHeader(title, "See all") { SeeAllNav.kind = "favourites" }
+                } else {
+                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 8.dp))
+                }
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(list) { AlbumCard(it) { vm.openAlbum(it) } }
+                }
             }
         }
     }
-    }
+    Column(Modifier.fillMaxSize()) {
+        HomeHeader(homeState, vm.store.server, vm = vm)
+        if (Platform.tv) {
+            Box(Modifier.weight(1f).fillMaxWidth()) { homeList() }
+        } else {
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = {
+                    refreshing = true
+                    vm.loadRows(true)
+                    scope.launch {
+                        delay(1500)
+                        refreshing = false
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) { homeList() }
+        }
     }
 }
 
@@ -1020,15 +1027,15 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
             }
         }
         if (searching) item { DetailSearchField(q, { q = it }, "Search songs and albums") }
-    item { SectionHeader("Top songs") }
+        item { SectionHeader("Top songs") }
         if (p.loading) {
             item { Text("Loading...", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
         } else if (p.top.isEmpty()) {
             item { Text("No songs found", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
         }
         items(topShown) { iv ->
-    val i = iv.index
-    val t = iv.value
+            val i = iv.index
+            val t = iv.value
             val on = vm.nowId == t.id
             Row(Modifier.fillMaxWidth().then(trackMenuGesture(vm, t) { vm.playList(p.top, i) }).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 AsyncImage(
@@ -1039,11 +1046,11 @@ fun ArtistScreen(vm: MainVM, p: ArtistPage, jelly: Jelly?) {
                 Column(Modifier.weight(1f)) {
                     Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                     Text(t.album, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
-                        TrackDlMark(vm, t.id)
-                    }
+                }
+                Text(fmt(t.lengthMs), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
+                    TrackDlMark(vm, t.id)
+                }
             }
             HorizontalDivider(Modifier.padding(start = 16.dp))
         }
@@ -1346,19 +1353,19 @@ fun PlaylistScreen(vm: MainVM, p: PlaylistFull) {
             }
         }
         if (searching) item { DetailSearchField(q, { q = it }, "Search in playlist") }
-    items(shownTracks) { iv ->
-    val i = iv.index
-    val t = iv.value
+        items(shownTracks) { iv ->
+            val i = iv.index
+            val t = iv.value
             val on = vm.nowId == t.id
             Row(Modifier.fillMaxWidth().then(trackMenuGesture(vm, t) { vm.playList(tracks, i) }).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) acc else MaterialTheme.colorScheme.onSurface)
                     Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                    Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
-                        TrackDlMark(vm, t.id)
-                    }
+                }
+                Text(fmt(t.lengthMs), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterEnd) {
+                    TrackDlMark(vm, t.id)
+                }
             }
             HorizontalDivider(Modifier.padding(start = 16.dp))
         }
@@ -1405,9 +1412,9 @@ fun AlbumScreen(vm: MainVM, a: AlbumFull) {
                     PillButton("Shuffle", Icons.Filled.Shuffle) { vm.playAlbum(true) }
                 }
                 Spacer(Modifier.height(10.dp))
-                if (working) {
+                if (!Platform.tv && working) {
                     WideButton("Downloading...", Icons.Filled.Download, false) { }
-                } else if (all || (vm.offline && have > 0)) {
+                } else if (!Platform.tv && (all || (vm.offline && have > 0))) {
                     WideButton("Remove download", Icons.Filled.Delete, true) { vm.removeAlbumDownload(info.id) }
                 }
                 if (vm.status.isNotEmpty()) {
