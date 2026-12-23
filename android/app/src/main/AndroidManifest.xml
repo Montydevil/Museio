@@ -66,6 +66,14 @@
         </receiver>
 
         <receiver
+            android:name=".UpdateCleanup"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".MuseioWidget"
             android:exported="false">
             <intent-filter>

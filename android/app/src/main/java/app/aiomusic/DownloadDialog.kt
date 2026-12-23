@@ -55,6 +55,7 @@ fun planForTracks(vm: MainVM, tracks: List<TrackLite>): DownloadPlan =
 
 @Composable
 fun DownloadAction(vm: MainVM, title: String, ids: List<String>? = null, load: suspend () -> DownloadPlan) {
+    if (Platform.tv) return
     if (vm.offline) return
     var open by remember { mutableStateOf(false) }
     val have = vm.dl.files.size

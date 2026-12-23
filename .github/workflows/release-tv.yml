@@ -1,0 +1,94 @@
+name: Release Museio Google TV APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number, for example 0.3.1'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-tv:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          V="$INPUT_VERSION"
+          if [ -z "$V" ]; then V="${REF_NAME#v}"; fi
+          PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+          if [[ ! "$V" =~ $PATTERN ]]; then
+            echo "Version must look like 1.2.3 or 1.2.3-beta.1" >&2
+            exit 1
+          fi
+          echo "Version: $V"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: '9.9.4'
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          printf '%s' "$KEYSTORE_B64" | base64 -d > android/app/museio.keystore
+          test -s android/app/museio.keystore || { echo "Signing key is missing or empty"; exit 1; }
+      - name: Build Google TV release APK
+        working-directory: android
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleTvRelease -Pvname="$VERSION" -Pvcode=$((100 + GITHUB_RUN_NUMBER)) --stacktrace
+      - name: Verify APK
+        run: |
+          APK=android/app/build/outputs/apk/tv/release/app-tv-release.apk
+          test -f "$APK" || { echo "TV release APK was not produced (is it unsigned?)"; exit 1; }
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee verify.txt
+          if grep -qi "CN=Android Debug" verify.txt; then echo "APK is signed with the debug key"; exit 1; fi
+          "$BT/aapt" dump badging "$APK" > badging.txt
+          if grep -q "application-debuggable" badging.txt; then echo "APK is debuggable"; exit 1; fi
+          grep -q "package: name='app.museio.tv'" badging.txt || { echo "Unexpected package name"; exit 1; }
+          "$BT/zipalign" -c 4 "$APK" || { echo "APK is not zip-aligned"; exit 1; }
+          grep -E "package: name|versionCode|versionName|targetSdkVersion|sdkVersion|leanback" badging.txt
+      - name: Name the APK
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: cp android/app/build/outputs/apk/tv/release/app-tv-release.apk "museio-google-tv-${VERSION}.apk"
+      - name: Add to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="v${VERSION}"
+          FILE="museio-google-tv-${VERSION}.apk"
+          for i in $(seq 1 30); do
+            gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 && break
+            echo "Waiting for the mobile release $TAG..."
+            sleep 20
+          done
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$FILE" --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" "$FILE" --repo "$REPO" --title "Museio $VERSION" --generate-notes
+          fi

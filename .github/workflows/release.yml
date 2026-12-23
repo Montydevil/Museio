@@ -60,10 +60,10 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleRelease -Pvname="$VERSION" -Pvcode=$((100 + GITHUB_RUN_NUMBER)) --stacktrace --scan
+        run: gradle assembleMobileRelease -Pvname="$VERSION" -Pvcode=$((100 + GITHUB_RUN_NUMBER)) --stacktrace --scan
       - name: Verify APK
         run: |
-          APK=android/app/build/outputs/apk/release/app-release.apk
+          APK=android/app/build/outputs/apk/mobile/release/app-mobile-release.apk
           test -f "$APK" || { echo "Release APK was not produced (is it unsigned?)"; exit 1; }
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           echo "Using build-tools $BT"
@@ -78,7 +78,7 @@ jobs:
       - name: Name the APK
         env:
           VERSION: ${{ steps.ver.outputs.version }}
-        run: cp android/app/build/outputs/apk/release/app-release.apk "museio-${VERSION}.apk"
+        run: cp android/app/build/outputs/apk/mobile/release/app-mobile-release.apk "museio-${VERSION}.apk"
       - name: Publish release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:

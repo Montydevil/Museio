@@ -1,0 +1,77 @@
+name: Release Museio LG webOS IPK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number, for example 0.3.1'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-webos:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          V="$INPUT_VERSION"
+          if [ -z "$V" ]; then V="${REF_NAME#v}"; fi
+          PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+          if [[ ! "$V" =~ $PATTERN ]]; then
+            echo "Version must look like 1.2.3 or 1.2.3-beta.1" >&2
+            exit 1
+          fi
+          echo "Version: $V"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: Install webOS CLI
+        run: sudo npm install -g @webos-tools/cli@3.2.6
+      - name: Set app version and icons
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          NUM="${VERSION%%-*}"
+          jq --arg v "$NUM" '.version = $v' webos/appinfo.json > webos/appinfo.tmp
+          mv webos/appinfo.tmp webos/appinfo.json
+          python3 .github/scripts/webos_icons.py webos
+      - name: Package IPK
+        run: |
+          mkdir -p out
+          ares-package webos --outdir out
+          ls -l out
+          test -n "$(ls out/*.ipk)" || { echo "No IPK produced"; exit 1; }
+      - name: Name the IPK
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: cp out/*.ipk "museio-lg-webos-${VERSION}.ipk"
+      - name: Add to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="v${VERSION}"
+          FILE="museio-lg-webos-${VERSION}.ipk"
+          for i in $(seq 1 30); do
+            gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 && break
+            echo "Waiting for the mobile release $TAG..."
+            sleep 20
+          done
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$FILE" --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" "$FILE" --repo "$REPO" --title "Museio $VERSION" --generate-notes
+          fi

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset='utf-8'>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: https://api.deezer.com; style-src 'self' file:; img-src 'self' file: data: https: http:; media-src https: http:; connect-src https: http:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name='referrer' content='no-referrer'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>Museio</title>
+<link rel='stylesheet' href='style.css'>
+</head>
+<body>
+<div id='bg'></div>
+
+<button id='gback' class='ib glass gback hidden' data-icon='back' title='Back'></button>
+
+<div id='nav' class='nav hidden'>
+  <div class='brand'><span id='brand-logo'></span><span class='brand-name'>Museio</span></div>
+  <button class='pill glass tab' data-tab='home' data-icon='home'>Home</button>
+  <button class='pill glass tab' data-tab='discover' data-icon='explore'>Discover</button>
+  <button class='pill glass tab' data-tab='library' data-icon='lib'>Library</button>
+  <button class='pill glass tab' data-tab='playlists' data-icon='list'>Playlists</button>
+  <button class='pill glass tab' data-tab='podcasts' data-icon='pod'>Podcasts</button>
+  <span class='grow'></span>
+  <button id='btn-quality' class='pill glass'>Quality</button>
+  <button id='btn-signout' class='ib glass' data-icon='out' title='Sign out'></button>
+</div>
+
+<div id='login' class='view hidden'>
+  <div class='login-card glass-card'>
+    <div id='login-logo'></div>
+    <h1>Museio</h1>
+    <input id='server' type='text' placeholder='Server address'>
+    <input id='user' type='text' placeholder='Username'>
+    <input id='pass' type='password' placeholder='Password'>
+    <div class='row'>
+      <button id='btn-login' class='pill glass'>Sign in</button>
+      <button id='btn-qc' class='pill glass'>Quick Connect</button>
+      <button id='btn-remember' class='pill glass'>Remember this TV: Off</button>
+    </div>
+    <p id='qc-code' class='info'></p>
+    <p id='login-err' class='err'></p>
+  </div>
+</div>
+
+<div id='main' class='view hidden'>
+  <div id='content'></div>
+</div>
+
+<div id='detail' class='view hidden'>
+  <div class='head'>
+    <img id='d-art' alt=''>
+    <div class='head-text'>
+      <h2 id='d-title'></h2>
+      <p id='d-sub' class='info'></p>
+      <div class='row'>
+        <button id='d-play' class='pill glass' data-icon='play'>Play</button>
+        <button id='d-shuffle' class='pill glass' data-icon='shuffle'>Shuffle</button>
+        <button id='d-sub-btn' class='pill glass hidden'>Add to home</button>
+      </div>
+    </div>
+  </div>
+  <p id='d-status' class='info'></p>
+  <div id='d-list' class='list'></div>
+</div>
+
+<div id='now' class='view hidden'>
+  <div class='now-top'>
+    <div class='now-left'>
+      <img id='n-art' alt=''>
+      <h2 id='n-title'></h2>
+      <p id='n-artist' class='info'></p>
+      <button id='n-seek' class='seek' title='Seek'><div class='progress'><div id='n-fill'></div></div></button>
+      <div class='times'><span id='n-pos'>0:00</span><span id='n-dur'>0:00</span></div>
+      <div class='controls'>
+        <button id='n-fav' class='ib glass' data-icon='favo' title='Favourite'></button>
+        <button id='n-prev' class='ib glass' data-icon='prev' title='Previous'></button>
+        <button id='n-back10' class='ib glass hidden' data-icon='rew' title='Back 10 seconds'></button>
+        <button id='n-play' class='ib big glass' data-icon='play' title='Play or pause'></button>
+        <button id='n-fwd10' class='ib glass hidden' data-icon='fwd' title='Forward 10 seconds'></button>
+        <button id='n-next' class='ib glass' data-icon='next' title='Next'></button>
+        <button id='n-lyrics' class='ib glass' data-icon='lyrics' title='Lyrics'></button>
+      </div>
+    </div>
+    <div id='lyrics' class='lyrics'></div>
+  </div>
+  <div class='queue'>
+    <h3 id='q-title'>Up next</h3>
+    <div id='q-list' class='list'></div>
+  </div>
+</div>
+
+<div id='mini' class='mini glass-card hidden'>
+  <button id='mini-open' class='mini-open'>
+    <img id='mini-art' alt=''>
+    <span id='mini-title'></span>
+  </button>
+  <button id='mini-play' class='ib glass' data-icon='play' title='Play or pause'></button>
+</div>
+
+<script src='app.js'></script>
+</body>
+</html>
