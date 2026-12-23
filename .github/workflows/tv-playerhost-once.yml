@@ -1,0 +1,36 @@
+name: tv-playerhost-once
+on:
+  workflow_dispatch:
+  push:
+    branches: [debug]
+    paths: ['.github/workflows/tv-playerhost-once.yml']
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: debug
+          fetch-depth: 0
+      - name: Disable phone PlayerHost on TV
+        run: |
+          set -euo pipefail
+          F=android/app/src/main/java/app/aiomusic/Ui.kt
+          python3 - <<'PY'
+          p = 'android/app/src/main/java/app/aiomusic/Ui.kt'
+          s = open(p, encoding='utf-8').read()
+          assert s.count('\n') > 1000, 'Ui.kt too short'
+          a = s.index('fun MainScaffold')
+          i = s.index('PlayerHost(vm)', a)
+          assert 'Platform.tv' not in s[i - 30:i], 'already patched'
+          s = s[:i] + 'if (!Platform.tv) PlayerHost(vm)' + s[i + len('PlayerHost(vm)'):]
+          assert s.count('{') == s.count('}'), 'unbalanced braces'
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add "$F"
+          git commit -m "Google TV: do not compose phone PlayerHost on TV"
+          git push origin HEAD:debug
