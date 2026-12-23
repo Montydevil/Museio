@@ -17,13 +17,16 @@ class MuseioApp : Application(), ImageLoaderFactory {
         }.start()
     }
 
-    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .okHttpClient(OkHttpClient.Builder().addInterceptor(Net.auth).build())
-        .diskCache {
-            DiskCache.Builder()
-                .directory(cacheDir.resolve("image_cache"))
-                .maxSizeBytes(64L * 1024 * 1024)
-                .build()
-        }
-        .build()
+    override fun newImageLoader(): ImageLoader {
+        val maxBytes = if (Platform.tv) 64L * 1024 * 1024 else 340L * 1024 * 1024
+        return ImageLoader.Builder(this)
+            .okHttpClient(OkHttpClient.Builder().addInterceptor(Net.auth).build())
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(maxBytes)
+                    .build()
+            }
+            .build()
+    }
 }

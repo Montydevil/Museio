@@ -64,7 +64,9 @@ class ArtProvider : ContentProvider() {
 
     companion object {
         private const val MAX_BYTES = 8L * 1024 * 1024
-        private const val MAX_DIR_BYTES = 40L * 1024 * 1024
+        private const val TV_MAX_DIR_BYTES = 40L * 1024 * 1024
+        private const val MOBILE_MAX_DIR_BYTES = 60L * 1024 * 1024
+        private fun maxDirBytes(): Long = if (Platform.tv) TV_MAX_DIR_BYTES else MOBILE_MAX_DIR_BYTES
         private const val MAX_HOPS = 3
         private const val MAX_KNOWN = 3000
         private const val MAX_TITLE = 40
@@ -148,8 +150,9 @@ class ArtProvider : ContentProvider() {
         private fun trim(dir: File) {
             val files = dir.listFiles() ?: return
             var total = files.sumOf { it.length() }
-            if (total <= MAX_DIR_BYTES) return
-            val goal = MAX_DIR_BYTES * 3 / 4
+            val limit = maxDirBytes()
+            if (total <= limit) return
+            val goal = limit * 3 / 4
             for (f in files.sortedBy { it.lastModified() }) {
                 if (total <= goal) break
                 val n = f.length()
