@@ -33,6 +33,7 @@ object Updater {
     private const val RELEASE_ID = "app.museio"
     private const val TV_ID = "app.museio.tv"
     private const val TV_ASSET = "museio-google-tv"
+    private const val STALE_MS = 3L * 24 * 60 * 60 * 1000
     @Volatile private var tv = false
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -99,6 +100,9 @@ object Updater {
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
         val out = File(dir, "museio-${info.version}.apk")
         val part = File(dir, "museio.part")
+        dir.listFiles()?.forEach { f ->
+            if (f.name.endsWith(".apk") && f.name != out.name) f.delete()
+        }
         try {
             client.newCall(Request.Builder().url(info.apkUrl).header("User-Agent", "Museio").build()).execute().use { r ->
                 if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
@@ -216,6 +220,13 @@ object Updater {
         } catch (_: Exception) {
         }
         removeInstalled(ctx)
+        try {
+            val cutoff = System.currentTimeMillis() - STALE_MS
+            File(ctx.cacheDir, "updates").listFiles()?.forEach { f ->
+                if (f.name.endsWith(".apk") && f.lastModified() < cutoff) f.delete()
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun cleanNotes(raw: String): String =

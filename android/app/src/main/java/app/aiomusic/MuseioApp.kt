@@ -9,6 +9,7 @@ class MuseioApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Net.load(this)
+        Thread { Updater.cleanup(this) }.start()
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
