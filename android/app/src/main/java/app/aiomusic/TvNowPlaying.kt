@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -54,10 +54,16 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player as MediaPlayer
@@ -102,6 +108,59 @@ private fun TvButton(
 }
 
 @Composable
+private fun SeekBar(vm: MainVM) {
+    var focused by remember { mutableStateOf(false) }
+    var scrub by remember { mutableStateOf<Long?>(null) }
+    val dur = vm.duration
+
+    LaunchedEffect(scrub) {
+        val t = scrub ?: return@LaunchedEffect
+        delay(700)
+        vm.seek(t)
+        scrub = null
+    }
+
+    val shown = scrub ?: vm.position
+    val frac = if (dur > 0) (shown.toFloat() / dur).coerceIn(0f, 1f) else 0f
+
+    Column(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .onFocusChanged { focused = it.isFocused }
+                .onKeyEvent { e ->
+                    val left = e.key == Key.DirectionLeft
+                    val right = e.key == Key.DirectionRight
+                    if (e.type == KeyEventType.KeyDown && dur > 0 && (left || right)) {
+                        val step = if (e.nativeKeyEvent.repeatCount > 3) 30_000L else 10_000L
+                        val base = scrub ?: vm.position
+                        scrub = (base + if (right) step else -step).coerceIn(0L, dur)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                .focusable(),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            LinearProgressIndicator(
+                progress = { frac },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (focused) 12.dp else 6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .border(if (focused) 2.dp else 0.dp, Color.White, RoundedCornerShape(6.dp)),
+            )
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(clock(shown), color = if (focused) Color.White else Color(0x99FFFFFF), fontSize = 16.sp)
+            Text(clock(dur), color = Color(0x99FFFFFF), fontSize = 16.sp)
+        }
+    }
+}
+
+@Composable
 fun TvNowPlaying(vm: MainVM) {
     val playFocus = remember { FocusRequester() }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
@@ -116,21 +175,90 @@ fun TvNowPlaying(vm: MainVM) {
         }
     }
 
-    val btn = if (showLyrics) 60.dp else 72.dp
-    val btnIcon = if (showLyrics) 32.dp else 40.dp
-    val bigBtn = if (showLyrics) 80.dp else 96.dp
-    val bigIcon = if (showLyrics) 46.dp else 56.dp
+    val btn = if (showLyrics) 60.dp else 76.dp
+    val btnIcon = if (showLyrics) 32.dp else 42.dp
+    val bigBtn = if (showLyrics) 80.dp else 100.dp
+    val bigIcon = if (showLyrics) 46.dp else 58.dp
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0F))) {
         Row(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 48.dp, vertical = 24.dp),
-            horizontalArrangement = if (showLyrics) Arrangement.spacedBy(40.dp) else Arrangement.Center,
+                .padding(start = 120.dp, end = 48.dp, top = 24.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(40.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Column(
+                modifier = Modifier.weight(if (showLyrics) 0.55f else 1f).fillMaxHeight(),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.Start,
+            ) {
+                if (showLyrics) {
+                    Box(Modifier.weight(1f, fill = false).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        AsyncImage(
+                            model = vm.nowArt,
+                            contentDescription = vm.nowTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF1C1C22)),
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    TrackText(vm, 28.sp, 19.sp, 14.sp)
+                } else {
+                    Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                        AsyncImage(
+                            model = vm.nowArt,
+                            contentDescription = vm.nowTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF1C1C22)),
+                        )
+                        Spacer(Modifier.width(36.dp))
+                        Column(Modifier.weight(1f)) { TrackText(vm, 38.sp, 24.sp, 17.sp) }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                SeekBar(vm)
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(if (showLyrics) 14.dp else 40.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvButton(
+                        Icons.Filled.Shuffle, "Shuffle", btn, btnIcon,
+                        active = vm.shuffleOn, activeTint = Accent,
+                    ) { vm.toggleShuffle() }
+                    TvButton(Icons.Filled.SkipPrevious, "Previous", btn, btnIcon) { vm.prev() }
+                    TvButton(
+                        if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        "Play or pause",
+                        bigBtn,
+                        bigIcon,
+                        Modifier.focusRequester(playFocus),
+                    ) { vm.toggle() }
+                    TvButton(Icons.Filled.SkipNext, "Next", btn, btnIcon) { vm.next() }
+                    TvButton(
+                        if (vm.repeatState == MediaPlayer.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                        "Repeat", btn, btnIcon,
+                        active = vm.repeatState != MediaPlayer.REPEAT_MODE_OFF, activeTint = Accent,
+                    ) { vm.cycleRepeat() }
+                    TvButton(
+                        if (showLyrics) Icons.Filled.MicOff else Icons.Filled.Mic,
+                        "Lyrics", btn, btnIcon,
+                        active = showLyrics, activeTint = Accent,
+                    ) { showLyrics = !showLyrics }
+                }
+            }
+
             if (showLyrics) {
-                Box(Modifier.weight(0.55f).fillMaxHeight().padding(start = 72.dp)) {
+                Box(Modifier.weight(0.45f).fillMaxHeight()) {
                     val lines = vm.lyrics
                     if (lines.isEmpty()) {
                         Text(
@@ -177,94 +305,35 @@ fun TvNowPlaying(vm: MainVM) {
                     }
                 }
             }
-
-            Column(
-                modifier = if (showLyrics) {
-                    Modifier.weight(0.45f).fillMaxHeight()
-                } else {
-                    Modifier.widthIn(max = 600.dp).fillMaxWidth(0.6f).fillMaxHeight()
-                },
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    Modifier.weight(1f, fill = false).fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AsyncImage(
-                        model = vm.nowArt,
-                        contentDescription = vm.nowTitle,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF1C1C22)),
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
-                Column(Modifier.fillMaxWidth()) {
-                    Text(
-                        vm.nowTitle,
-                        color = Color.White,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        vm.nowArtist,
-                        color = Color(0xCCFFFFFF),
-                        fontSize = 20.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (vm.nowQuality.isNotEmpty()) {
-                        Text(vm.nowQuality, color = Color(0x99FFFFFF), fontSize = 15.sp, maxLines = 1)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    val frac = if (vm.duration > 0) (vm.position.toFloat() / vm.duration).coerceIn(0f, 1f) else 0f
-                    LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(6.dp))
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(clock(vm.position), color = Color(0x99FFFFFF), fontSize = 14.sp)
-                        Text(clock(vm.duration), color = Color(0x99FFFFFF), fontSize = 14.sp)
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TvButton(
-                        Icons.Filled.Shuffle, "Shuffle", btn, btnIcon,
-                        active = vm.shuffleOn, activeTint = Accent,
-                    ) { vm.toggleShuffle() }
-                    TvButton(Icons.Filled.SkipPrevious, "Previous", btn, btnIcon) { vm.prev() }
-                    TvButton(
-                        if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        "Play or pause",
-                        bigBtn,
-                        bigIcon,
-                        Modifier.focusRequester(playFocus),
-                    ) { vm.toggle() }
-                    TvButton(Icons.Filled.SkipNext, "Next", btn, btnIcon) { vm.next() }
-                    TvButton(
-                        if (showLyrics) Icons.Filled.MicOff else Icons.Filled.Mic,
-                        "Lyrics", btn, btnIcon,
-                        active = showLyrics, activeTint = Accent,
-                    ) { showLyrics = !showLyrics }
-                    TvButton(
-                        if (vm.repeatState == MediaPlayer.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                        "Repeat", btn, btnIcon,
-                        active = vm.repeatState != MediaPlayer.REPEAT_MODE_OFF, activeTint = Accent,
-                    ) { vm.cycleRepeat() }
-                }
-            }
         }
 
         TvButton(
             Icons.AutoMirrored.Filled.ArrowBack, "Back", 56.dp, 30.dp,
             Modifier.align(Alignment.TopStart).padding(start = 32.dp, top = 24.dp),
         ) { vm.showNow = false }
+    }
+}
+
+@Composable
+private fun TrackText(vm: MainVM, title: TextUnit, artist: TextUnit, quality: TextUnit) {
+    Text(
+        vm.nowTitle,
+        color = Color.White,
+        fontSize = title,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Clip,
+    )
+    Text(
+        vm.nowArtist,
+        color = Color(0xCCFFFFFF),
+        fontSize = artist,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Clip,
+    )
+    if (vm.nowQuality.isNotEmpty()) {
+        Text(vm.nowQuality, color = Color(0x99FFFFFF), fontSize = quality, maxLines = 1, softWrap = false)
     }
 }
