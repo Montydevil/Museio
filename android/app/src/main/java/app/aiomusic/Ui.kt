@@ -1256,7 +1256,7 @@ fun SearchScreen(vm: MainVM) {
             }
             if (pods.isNotEmpty()) {
                 item(key = "h-pods") { SectionHeader("Podcasts") }
-                items(if (expanded["pods"] == true) pods else pods.take(6), key = { "pd-" + it.feed }) { p -> PodcastSearchRow(p) }
+                items(if (expanded["pods"] == true) pods.distinctBy { it.feed } else pods.distinctBy { it.feed }.take(6), key = { "pd-" + it.feed }) { p -> PodcastSearchRow(p) }
                 if (pods.size > 6) item(key = "m-pods") {
                     TextButton(onClick = { expanded["pods"] = expanded["pods"] != true }, modifier = Modifier.padding(horizontal = 8.dp)) {
                         Text(if (expanded["pods"] == true) "Show less" else "Show all ${pods.size}", color = acc)

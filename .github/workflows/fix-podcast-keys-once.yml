@@ -1,0 +1,53 @@
+name: Fix podcast keys (one-time)
+
+on:
+  push:
+    branches: [debug]
+    paths:
+      - '.github/workflows/fix-podcast-keys-once.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: debug
+
+      - name: Apply fixes
+        run: |
+          python3 - <<'PY'
+          import pathlib
+
+          ui = pathlib.Path('android/app/src/main/java/app/aiomusic/Ui.kt')
+          s = ui.read_text()
+          old = 'items(if (expanded["pods"] == true) pods else pods.take(6),'
+          new = 'items(if (expanded["pods"] == true) pods.distinctBy { it.feed } else pods.distinctBy { it.feed }.take(6),'
+          if new not in s:
+              assert s.count(old) == 1, 'Ui.kt target not found exactly once'
+              ui.write_text(s.replace(old, new))
+
+          pc = pathlib.Path('android/app/src/main/java/app/aiomusic/Podcasts.kt')
+          p = pc.read_text()
+          old2 = '.ifBlank { o.optString("artworkUrl100") })\n        }\n    }'
+          new2 = '.ifBlank { o.optString("artworkUrl100") })\n        }.distinctBy { it.feed }\n    }'
+          if new2 not in p:
+              assert p.count(old2) == 1, 'Podcasts.kt target not found exactly once'
+              pc.write_text(p.replace(old2, new2))
+          PY
+
+      - name: Commit and push
+        run: |
+          if git diff --quiet; then
+            echo "Nothing to change"
+            exit 0
+          fi
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add android/app/src/main/java/app/aiomusic/Ui.kt android/app/src/main/java/app/aiomusic/Podcasts.kt
+          git commit -m "Search: remove duplicate podcast feeds to stop LazyColumn key crash"
+          git push origin debug

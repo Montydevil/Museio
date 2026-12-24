@@ -218,7 +218,7 @@ object PodcastApi {
             val feed = o.optString("feedUrl")
             if (feed.isBlank()) null
             else Podcast(secure(feed), o.optString("collectionName"), o.optString("artistName"), o.optString("artworkUrl600").ifBlank { o.optString("artworkUrl100") })
-        }
+        }.distinctBy { it.feed }
     }
 
     private fun parseDur(s: String): Long? {
